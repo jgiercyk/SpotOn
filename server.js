@@ -5,13 +5,71 @@ const http   = require('http');
 const https  = require('https');
 const path   = require('path');
 const fs     = require('fs');
+const os     = require('os');
+const crypto = require('crypto');
+const { execFile } = require('child_process');
 const express = require('express');
 const { WebSocketServer, WebSocket } = require('ws');
 
 // --- Constants ---
 
-const PORT = 3000;
-const DEDUP_WINDOW_MS = 2 * 60 * 60 * 1000; // 2-hour dedup window covers full HTTP backlog
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS  = 24 * HOUR_MS;
+
+// Network. The dashboard is served to this PC only unless SPOTON_HOST says otherwise
+// (set SPOTON_HOST=0.0.0.0 to reach it from other devices on the home network).
+const DEFAULT_PORT = 3000;
+const PORT = Number(process.env.SPOTON_PORT) || DEFAULT_PORT;
+const HOST = process.env.SPOTON_HOST || '127.0.0.1';
+
+const DEDUP_WINDOW_MS = 2 * HOUR_MS;        // 2-hour dedup window covers full HTTP backlog
+const DEDUP_PURGE_MS  = 5 * 60 * 1000;      // how often expired dedup entries are dropped
+
+// Outbound HTTP limits (every fetch of a spot feed, calendar page or lookup API)
+const HTTP_TIMEOUT_MS    = 15000;
+const HTTP_MAX_REDIRECTS = 5;
+const HTTP_MAX_BYTES     = 10 * 1024 * 1024;
+const HTTP_USER_AGENT    = 'Mozilla/5.0 (compatible; DXSpots/1.0)';
+
+// Telnet sources (DX cluster, RBN)
+const LOGIN_PROMPT_WAIT_MS       = 3000;       // no login prompt by then: send the callsign anyway
+const LOGIN_SETTLE_MS            = 1500;       // pause after sending the callsign before using the link
+const CLUSTER_HISTORY_COMMAND    = 'sh/dx 100';
+const RBN_IDLE_TIMEOUT_MS        = 30000;      // RBN is never silent this long while healthy
+const RBN_SKIMMER_FIRST_QUERY_MS = 2000;
+const RBN_SKIMMER_REQUERY_MS     = HOUR_MS;
+const RBN_SKIMMER_REPLY_WAIT_MS  = 10000;
+
+// Limits on source definitions accepted from the browser
+const MAX_SOURCES               = 40;
+const SOURCE_NAME_MAX_LENGTH    = 60;
+const MIN_POLL_SECONDS          = 30;          // never hammer a site faster than this
+const MAX_POLL_SECONDS          = 24 * 60 * 60;
+const SPOT_DEFAULT_POLL_SECONDS = 60;
+const SE_DEFAULT_POLL_SECONDS   = 6 * 60 * 60;
+const SE_MAX_PAGES_LIMIT        = 20;
+const SE_MANUAL_REFRESH_MIN_MS  = 60000;
+const SE_HEARD_BROADCAST_MS     = 3000;        // Heard Today updates are batched this long
+const HOSTNAME_RE = /^[A-Za-z0-9]([A-Za-z0-9.\-]{0,251}[A-Za-z0-9])?$/;
+const CALLSIGN_RE = /^[A-Z0-9][A-Z0-9\/\-]{1,19}$/;
+
+// Lookup services
+const QRZ_XML_URL       = 'https://xmldata.qrz.com/xml/current/';
+const QRZ_AGENT         = 'dxspots-1.0';
+const POTA_PARK_URL     = 'https://api.pota.app/park/';
+const SOTA_SUMMIT_URL   = 'https://api2.sota.org.uk/api/summits/';
+const HAMQSL_SOLAR_URL  = 'https://www.hamqsl.com/solarxml.php';
+const NETLOGGER_URLS    = ['https://www.netlogger.org/', 'https://netlogger.org/'];
+const NETFINDER_URL     = 'https://netfinder.radio/';
+const LOOKUP_CACHE_MAX_ENTRIES = 500;
+const LOOKUP_CACHE_TTL_MS      = 12 * HOUR_MS;
+const HRD_QUERY_TIMEOUT_MS     = 20000;
+
+// Active Nets
+const NETFINDER_START_DELAY_MS = 5000;
+const NET_FAVORITES_MAX        = 200;
+const NET_FAVORITE_FIELD_MAX   = 200;
+const NET_FAVORITE_FIELDS      = ['name', 'frequency', 'band', 'mode', 'schedule', 'notes'];
 
 // DX Spider sh/dx history appends " DD Mon" after the time; make that optional
 const RE_LIVE     = /^DX de ([\w\d/\-]+):\s+([\d.]+)\s+([\w\d/\-]+)\s+(.*?)\s+(\d{4}Z)(?:\s+(\d{1,2})\s+([A-Za-z]{3}))?\s*$/;
@@ -78,14 +136,6 @@ function stripAnsi(str) {
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
 }
 
-function stripHtml(html) {
-  return html
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&').replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ')
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n, 10)));
-}
-
 function freqToBand(freqKhz) {
   const f = parseFloat(freqKhz);
   for (const [lo, hi, name] of BANDS) {
@@ -129,31 +179,23 @@ function buildSpot(freq, call, date, time, comment, spotter, raw) {
 }
 
 function tryParseSpot(line) {
-  try {
-    let m = RE_LIVE.exec(line);
-    if (m) {
-      const [, spotter, freq, call, comment, time, day, mon] = m;
-      const date = (day && mon) ? `${day.padStart(2,'0')}-${mon}-${new Date().getUTCFullYear()}` : '';
-      return buildSpot(freq, call, date, time, comment, spotter, line);
-    }
-    m = RE_HIST.exec(line);
-    if (m) {
-      const [, freq, call, date, time, comment, spotter] = m;
-      return buildSpot(freq, call, date, time, comment, spotter, line);
-    }
-    m = RE_HIST_ALT.exec(line);
-    if (m) {
-      const [, freq, call, date, time, comment, spotter] = m;
-      return buildSpot(freq, call, date, time, comment, spotter, line);
-    }
-    m = RE_DXSUMMIT.exec(line);
-    if (m) {
-      const [, spotter, freq, call, comment, time, day, mon] = m;
-      const year = new Date().getUTCFullYear();
-      const date = `${day.padStart(2, '0')}-${mon}-${year}`;
-      return buildSpot(freq, call, date, time + 'Z', comment.trim(), spotter, line);
-    }
-  } catch (_) {}
+  let m = RE_LIVE.exec(line);
+  if (m) {
+    const [, spotter, freq, call, comment, time, day, mon] = m;
+    const date = (day && mon) ? `${day.padStart(2,'0')}-${mon}-${new Date().getUTCFullYear()}` : '';
+    return buildSpot(freq, call, date, time, comment, spotter, line);
+  }
+  m = RE_HIST.exec(line) || RE_HIST_ALT.exec(line);
+  if (m) {
+    const [, freq, call, date, time, comment, spotter] = m;
+    return buildSpot(freq, call, date, time, comment, spotter, line);
+  }
+  m = RE_DXSUMMIT.exec(line);
+  if (m) {
+    const [, spotter, freq, call, comment, time, day, mon] = m;
+    const date = `${day.padStart(2, '0')}-${mon}-${new Date().getUTCFullYear()}`;
+    return buildSpot(freq, call, date, time + 'Z', comment.trim(), spotter, line);
+  }
   return null;
 }
 
@@ -178,23 +220,10 @@ let seHeardTimer     = null;
 
 // Propagation data cache (HamQSL solar XML)
 let propData = null;
-let propLastFetch = 0;
 const PROP_POLL_MS = 15 * 60 * 1000; // 15 minutes
 
 const MONTH_ABBR = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const MONTH_IDX   = {Jan:0,Feb:1,Mar:2,Apr:3,May:4,Jun:5,Jul:6,Aug:7,Sep:8,Oct:9,Nov:10,Dec:11};
-
-const DAY_MS = 86400000;
-
-// Convert DD/MM date (425DX format) to "Mon D" display string
-function dmToMonDay(ddmm) {
-  const m = /^(\d{1,2})\/(\d{1,2})$/.exec((ddmm || '').trim());
-  if (!m) return '';
-  const day = parseInt(m[1], 10);
-  const mo  = parseInt(m[2], 10) - 1;
-  if (mo < 0 || mo > 11 || day < 1 || day > 31) return '';
-  return `${MONTH_ABBR[mo]} ${day}`;
-}
 
 // "Mon D" display string -> { mo, day } or null
 function parseMonDay(str) {
@@ -350,7 +379,7 @@ function broadcastSeState() {
 
 // --- Special Events: Heard Today (SE callsigns spotted live in the last 24 h) ---
 
-const SE_HEARD_WINDOW_MS = 24 * 60 * 60 * 1000;
+const SE_HEARD_WINDOW_MS = DAY_MS;
 const SE_CALL_SUFFIX = /\/[A-Z0-9]{1,3}$/;   // K3Y/3, 9A44FF/P, GB5NCL/QRP
 
 // Find the special event a spotted callsign belongs to, if that event is on the air now
@@ -413,10 +442,13 @@ function noteSeHeard(spot) {
       seHeardTimer = setTimeout(() => {
         seHeardTimer = null;
         broadcast({ type: 'se_heard', data: { heard: seHeardList() } });
-      }, 3000);
+      }, SE_HEARD_BROADCAST_MS);
     }
     return true;
-  } catch (_) { return false; }
+  } catch (e) {
+    console.error('[se] Heard Today could not record a spot:', e.message);
+    return false;
+  }
 }
 
 // Spots that arrived before the event list finished loading were not recognized as special
@@ -428,13 +460,13 @@ function rescanRecentSpotsForSe() {
   }
 }
 
-// Purge stale dedup entries every 5 minutes
+// Purge stale dedup entries
 setInterval(() => {
   const cutoff = Date.now() - DEDUP_WINDOW_MS;
   for (const [key, spot] of recentSpots) {
     if (spot._receivedAt < cutoff) recentSpots.delete(key);
   }
-}, 5 * 60 * 1000);
+}, DEDUP_PURGE_MS);
 
 function makeDedupeKey(call, spotter, freq) {
   const bucket = Math.round(parseFloat(freq) / 0.5) * 0.5;
@@ -450,7 +482,9 @@ function broadcast(obj) {
   const msg = JSON.stringify(obj);
   for (const client of wss.clients) {
     if (client.readyState === WebSocket.OPEN) {
-      try { client.send(msg); } catch (_) {}
+      // A client can drop between the readyState check and the send. Its own close event
+      // removes it, so the only thing to do here is keep delivering to the other clients.
+      try { client.send(msg); } catch (e) { console.error('[ws] send failed:', e.message); }
     }
   }
 }
@@ -524,39 +558,83 @@ function broadcastCompositeStatus() {
   broadcast({ type: 'status', data: getCompositeStatus() });
 }
 
-// --- Stop all sources ---
+// --- Stop sources ---
+
+// Release everything a running source holds (timers, socket). Safe to call more than once.
+function stopSource(src) {
+  for (const timer of ['loginTimer', 'skimmerTimeout', 'pollTimer']) {
+    if (src[timer]) { clearTimeout(src[timer]); src[timer] = null; }
+  }
+  if (src.skimmerInterval) { clearInterval(src.skimmerInterval); src.skimmerInterval = null; }
+  if (src.socket)          { src.socket.destroy(); src.socket = null; }
+}
 
 function stopAllSources() {
-  for (const [, src] of sourceStates) {
-    if (src.type === 'telnet') {
-      if (src.loginTimer) { clearTimeout(src.loginTimer); src.loginTimer = null; }
-      if (src.socket)     { src.socket.destroy(); src.socket = null; }
-    } else if (src.type === 'http' || src.type === 'pota-api' || src.type === 'sota-api' || isSeSourceType(src.type)) {
-      if (src.pollTimer)  { clearTimeout(src.pollTimer); src.pollTimer = null; }
-    } else if (src.type === 'rbn-telnet') {
-      if (src.loginTimer)      { clearTimeout(src.loginTimer); src.loginTimer = null; }
-      if (src.skimmerTimeout)  { clearTimeout(src.skimmerTimeout); src.skimmerTimeout = null; }
-      if (src.skimmerInterval) { clearInterval(src.skimmerInterval); src.skimmerInterval = null; }
-      if (src.socket)          { src.socket.destroy(); src.socket = null; }
-    }
-  }
+  for (const src of sourceStates.values()) stopSource(src);
   sourceStates.clear();
   broadcastCompositeStatus();
 }
 
-// --- Telnet source ---
+// True while `src` is still the instance registered under its name. Socket and timer callbacks
+// check this so a source that was stopped or restarted can never touch its successor
+// (pressing Connect twice used to let the old socket's close event break the new connection).
+const isCurrentSource = src => sourceStates.get(src.config.name) === src;
+
+// --- Telnet connections (shared by DX Cluster and RBN) ---
+
+function markSourceDown(src) {
+  stopSource(src);
+  src.status = 'error';
+  broadcastCompositeStatus();
+}
+
+// Open the TCP connection for a telnet-style source and wire the handlers both kinds share.
+//   onData(srcName, chunk)  incoming bytes
+//   onConnected()           optional, TCP connect succeeded
+//   onNoPrompt(sock)        no login prompt arrived within LOGIN_PROMPT_WAIT_MS
+//   idleTimeoutMs           optional, drop the link after this much silence
+function openTelnetSocket(src, { onData, onConnected, onNoPrompt, idleTimeoutMs = 0 }) {
+  const srcName = src.config.name;
+  const sock = net.createConnection({ host: src.config.host, port: src.config.port }, () => {
+    if (!isCurrentSource(src)) return;
+    src.status = 'logging_in';
+    if (onConnected) onConnected();
+    src.loginTimer = setTimeout(() => {
+      src.loginTimer = null;
+      if (isCurrentSource(src) && src.status === 'logging_in') onNoPrompt(sock);
+    }, LOGIN_PROMPT_WAIT_MS);
+  });
+
+  if (idleTimeoutMs) {
+    sock.setTimeout(idleTimeoutMs);
+    sock.on('timeout', () => {
+      if (isCurrentSource(src)) broadcast({ type: 'console', data: { line: 'Connection timed out', parsed: false, source: srcName } });
+      sock.destroy();
+    });
+  }
+  sock.on('data', (chunk) => { if (isCurrentSource(src)) onData(srcName, chunk); });
+  sock.on('error', (err) => {
+    if (!isCurrentSource(src)) return;
+    broadcast({ type: 'error', data: { message: `${srcName}: ${err.message}` } });
+    markSourceDown(src);
+  });
+  sock.on('close', () => { if (isCurrentSource(src)) markSourceDown(src); });
+  src.socket = sock;
+}
+
+// --- DX Cluster (telnet) source ---
 
 function sendHistoryCommandFor(srcName) {
   const src = sourceStates.get(srcName);
   if (!src || src.status !== 'logging_in') return;
   src.status = 'live';
   broadcastCompositeStatus();
-  if (src.socket) src.socket.write('sh/dx 100\r\n');
+  if (src.socket) src.socket.write(CLUSTER_HISTORY_COMMAND + '\r\n');
 }
 
 function advanceLoginStateFor(srcName, line) {
   const src = sourceStates.get(srcName);
-  if (!src || src.status !== 'logging_in') return;
+  if (!src || !src.socket || src.status !== 'logging_in') return;
   if (/login:|call\s*sign:|Please enter your call/i.test(line)) {
     src.socket.write(src.callsign + '\r\n');
     return;
@@ -585,11 +663,7 @@ function onTelnetData(srcName, chunk) {
     if (src.status === 'logging_in') {
       advanceLoginStateFor(srcName, trimmed);
     } else if (src.status === 'live') {
-      const spot = tryParseSpot(trimmed);
-      if (spot) {
-        parsed = true;
-        handleRawSpot(trimmed, srcName);
-      }
+      parsed = handleRawSpot(trimmed, srcName) !== null;
     }
     broadcast({ type: 'console', data: { line: trimmed, parsed, source: srcName } });
   }
@@ -597,70 +671,50 @@ function onTelnetData(srcName, chunk) {
 
 function openTelnetSource(config, callsign) {
   const srcName = config.name;
-  sourceStates.set(srcName, {
-    type: 'telnet', config, callsign,
-    socket: null, buffer: '', loginTimer: null, status: 'connecting',
-  });
+  const src = { type: 'telnet', config, callsign, socket: null, buffer: '', loginTimer: null, status: 'connecting' };
+  sourceStates.set(srcName, src);
   broadcastCompositeStatus();
-
-  const sock = net.createConnection({ host: config.host, port: config.port }, () => {
-    const src = sourceStates.get(srcName);
-    if (!src) return;
-    src.status = 'logging_in';
-    src.loginTimer = setTimeout(() => {
-      src.loginTimer = null;
-      if (src && src.status === 'logging_in') {
-        sock.write(callsign + '\r\n');
-        setTimeout(() => sendHistoryCommandFor(srcName), 1500);
-      }
-    }, 3000);
+  openTelnetSocket(src, {
+    onData: onTelnetData,
+    onNoPrompt: (sock) => {
+      sock.write(callsign + '\r\n');
+      setTimeout(() => sendHistoryCommandFor(srcName), LOGIN_SETTLE_MS);
+    },
   });
-
-  sock.on('data', (chunk) => onTelnetData(srcName, chunk));
-
-  sock.on('error', (err) => {
-    broadcast({ type: 'error', data: { message: `${srcName}: ${err.message}` } });
-    const src = sourceStates.get(srcName);
-    if (src) {
-      if (src.loginTimer) { clearTimeout(src.loginTimer); src.loginTimer = null; }
-      src.socket = null;
-      src.status = 'error';
-    }
-    broadcastCompositeStatus();
-  });
-
-  sock.on('close', () => {
-    const src = sourceStates.get(srcName);
-    if (src && src.status !== 'idle') {
-      if (src.loginTimer) { clearTimeout(src.loginTimer); src.loginTimer = null; }
-      src.socket = null;
-      src.status = 'error';
-      broadcastCompositeStatus();
-    }
-  });
-
-  sourceStates.get(srcName).socket = sock;
 }
 
-// --- HTTP source ---
+// --- HTTP fetch ---
 
-function httpGet(url, extraHeaders = {}) {
-  const mod = url.startsWith('https:') ? https : http;
+// GET a URL as text. Bounded on every axis: time, redirect hops and response size, so a
+// misbehaving site cannot hang a poll, loop forever or exhaust memory.
+function httpGet(url, extraHeaders = {}, redirectsLeft = HTTP_MAX_REDIRECTS) {
   return new Promise((resolve, reject) => {
-    const opts = {
-      timeout: 15000,
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; DXSpots/1.0)', ...extraHeaders },
-    };
-    const req = mod.get(url, opts, (res) => {
+    let target;
+    try { target = new URL(url); } catch (_) { return reject(new Error(`Invalid URL: ${url}`)); }
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+      return reject(new Error(`Unsupported URL scheme: ${target.protocol}`));
+    }
+    const mod  = target.protocol === 'https:' ? https : http;
+    const opts = { timeout: HTTP_TIMEOUT_MS, headers: { 'User-Agent': HTTP_USER_AGENT, ...extraHeaders } };
+    const req = mod.get(target, opts, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        return httpGet(res.headers.location, extraHeaders).then(resolve, reject);
+        res.resume();
+        if (redirectsLeft <= 0) return reject(new Error('Too many redirects'));
+        const next = new URL(res.headers.location, target).toString();   // location may be relative
+        return httpGet(next, extraHeaders, redirectsLeft - 1).then(resolve, reject);
       }
       const chunks = [];
-      res.on('data', c => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+      let size = 0;
+      res.on('data', (c) => {
+        size += c.length;
+        if (size > HTTP_MAX_BYTES) { req.destroy(new Error(`Response larger than ${HTTP_MAX_BYTES} bytes`)); return; }
+        chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      });
       res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      res.on('error', reject);
     });
     req.on('error', reject);
-    req.on('timeout', () => { req.destroy(); reject(new Error('HTTP request timed out')); });
+    req.on('timeout', () => { req.destroy(new Error('HTTP request timed out')); });
   });
 }
 
@@ -668,27 +722,36 @@ function httpLog(srcName, text) {
   broadcast({ type: 'console', data: { line: text, parsed: false, source: srcName, http: true } });
 }
 
+// Mark a polled source failed and tell the user which one and why
+function reportPollError(src, e) {
+  src.status = 'error';
+  broadcast({ type: 'error', data: { message: `${src.config.name}: ${e.message || e.code || 'request failed'}` } });
+  broadcastCompositeStatus();
+}
+
+// "1234Z" / "07-Jan-2027" stamps for a spot time
+function utcStamps(dt) {
+  return {
+    time: `${String(dt.getUTCHours()).padStart(2, '0')}${String(dt.getUTCMinutes()).padStart(2, '0')}Z`,
+    date: `${String(dt.getUTCDate()).padStart(2, '0')}-${MONTH_ABBR[dt.getUTCMonth()]}-${dt.getUTCFullYear()}`,
+  };
+}
+
+// API timestamps arrive without a zone designator; they are UTC
+const parseUtcTimestamp = raw => (raw ? new Date(raw.endsWith('Z') ? raw : raw + 'Z') : new Date());
+
+// --- DX Summit (HTTP text) source ---
+
 async function pollHttpSource(srcName) {
   const src = sourceStates.get(srcName);
   if (!src || src.type !== 'http') return;
 
   try {
     const body = await httpGet(src.config.url);
-    const lfCount = (body.match(/\n/g) || []).length;
-    const crCount = (body.match(/\r/g) || []).length;
-    // Split by line FIRST then strip HTML on each line individually.
-    // Applying stripHtml to the whole body lets <[^>]+> match across newlines
-    // when a spot comment contains a bare '<' (e.g. grid path <ES>) — this was
-    // collapsing 100 spots into a single unparseable string.
+    // Split by line FIRST then strip HTML on each line individually. Stripping the whole body
+    // lets <[^>]+> match across newlines when a comment contains a bare '<' (grid path <ES>),
+    // which collapses the page into one unparseable string.
     const candidates = body.split('\n').map(l => stripHtml(l).trim()).filter(l => l.length > 8);
-
-    httpLog(srcName, `Fetched ${body.length} bytes  LF=${lfCount} CR=${crCount}  → ${candidates.length} candidate lines`);
-
-    // Show first 8 raw lines so format is visible in Console tab
-    for (const line of candidates.slice(0, 8)) {
-      httpLog(srcName, `  ${line}`);
-    }
-    if (candidates.length > 8) httpLog(srcName, `  … (${candidates.length - 8} more lines)`);
 
     let newCount = 0, mergedCount = 0, unparsed = 0;
     for (const line of candidates) {
@@ -698,183 +761,135 @@ async function pollHttpSource(srcName) {
       else if (result === null)     unparsed++;
     }
 
-    httpLog(srcName, `Poll done: ${newCount} new, ${mergedCount} merged, ${unparsed} unparsed/dup`);
+    httpLog(srcName, `Poll done: ${candidates.length} lines → ${newCount} new, ${mergedCount} merged, ${unparsed} not spots`);
     src.status = 'live';
     broadcastCompositeStatus();
   } catch (e) {
-    src.status = 'error';
-    broadcast({ type: 'error', data: { message: `${srcName}: ${e.message}` } });
-    broadcastCompositeStatus();
+    reportPollError(src, e);
   }
-}
-
-function scheduleHttpPoll(srcName) {
-  const src = sourceStates.get(srcName);
-  if (!src || src.type !== 'http') return;
-  const intervalMs = (src.config.pollSeconds || 60) * 1000;
-  src.pollTimer = setTimeout(async () => {
-    await pollHttpSource(srcName);
-    scheduleHttpPoll(srcName);
-  }, intervalMs);
-}
-
-function startHttpSource(config) {
-  const srcName = config.name;
-  sourceStates.set(srcName, {
-    type: 'http', config,
-    pollTimer: null, status: 'polling',
-  });
-  broadcastCompositeStatus();
-  pollHttpSource(srcName).then(() => scheduleHttpPoll(srcName));
 }
 
 // --- POTA API source ---
 
 function parsePotaSpot(raw, srcName) {
-  try {
-    const freqNum = parseFloat(raw.frequency);   // POTA API returns kHz
-    if (isNaN(freqNum) || freqNum <= 0) return null;
-    const freqKhz = String(freqNum.toFixed(1));
-    const months  = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    const rawTime = raw.spotTime || '';
-    const dt      = rawTime ? new Date(rawTime.endsWith('Z') ? rawTime : rawTime + 'Z') : new Date();
-    const time    = `${String(dt.getUTCHours()).padStart(2,'0')}${String(dt.getUTCMinutes()).padStart(2,'0')}Z`;
-    const date    = `${String(dt.getUTCDate()).padStart(2,'0')}-${months[dt.getUTCMonth()]}-${dt.getUTCFullYear()}`;
-
-    return {
-      spotId:   raw.spotId,
-      activator:(raw.activator  || '').trim(),
-      frequency: raw.frequency  || '',
-      freq:      freqKhz,
-      band:      freqToBand(freqKhz),
-      mode:      detectMode(raw.mode || raw.comments || '', freqKhz),
-      reference:(raw.reference  || '').trim(),
-      parkName: (raw.name || raw.parkName || '').trim(),
-      location: (raw.locationDesc || '').trim(),
-      spotTime:  rawTime,
-      time,
-      date,
-      comments: (raw.comments   || '').trim(),
-      spotter:  (raw.spotter    || '').trim(),
-      source:    srcName,
-    };
-  } catch (_) {
-    return null;
-  }
-}
-
-async function pollPotaSource(srcName) {
-  const src = sourceStates.get(srcName);
-  if (!src || src.type !== 'pota-api') return;
-  try {
-    const body     = await httpGet(src.config.url);
-    const rawSpots = JSON.parse(body);
-    if (!Array.isArray(rawSpots)) throw new Error('POTA API did not return an array');
-    httpLog(srcName, `Fetched ${rawSpots.length} active POTA spots`);
-    if (rawSpots.length > 0) httpLog(srcName, `  RAW[0]: ${JSON.stringify(rawSpots[0])}`);
-    const parsed = rawSpots.map(r => parsePotaSpot(r, srcName)).filter(Boolean);
-    httpLog(srcName, `Parsed ${parsed.length} valid POTA spots`);
-    broadcast({ type: 'pota_refresh', data: parsed });
-    src.status = 'live';
-    broadcastCompositeStatus();
-  } catch (e) {
-    src.status = 'error';
-    broadcast({ type: 'error', data: { message: `${srcName}: ${e.message}` } });
-    broadcastCompositeStatus();
-  }
-}
-
-function schedulePotaPoll(srcName) {
-  const src = sourceStates.get(srcName);
-  if (!src || src.type !== 'pota-api') return;
-  const intervalMs = (src.config.pollSeconds || 60) * 1000;
-  src.pollTimer = setTimeout(async () => {
-    await pollPotaSource(srcName);
-    schedulePotaPoll(srcName);
-  }, intervalMs);
-}
-
-function startPotaSource(config) {
-  const srcName = config.name;
-  sourceStates.set(srcName, { type: 'pota-api', config, pollTimer: null, status: 'polling' });
-  broadcastCompositeStatus();
-  pollPotaSource(srcName).then(() => schedulePotaPoll(srcName));
+  const freqNum = parseFloat(raw.frequency);   // POTA API returns kHz
+  if (isNaN(freqNum) || freqNum <= 0) return null;
+  const freqKhz = String(freqNum.toFixed(1));
+  const rawTime = String(raw.spotTime || '');
+  return {
+    spotId:   raw.spotId,
+    activator: String(raw.activator || '').trim(),
+    frequency: raw.frequency || '',
+    freq:      freqKhz,
+    band:      freqToBand(freqKhz),
+    mode:      detectMode(raw.mode || raw.comments || '', freqKhz),
+    reference: String(raw.reference || '').trim(),
+    parkName:  String(raw.name || raw.parkName || '').trim(),
+    location:  String(raw.locationDesc || '').trim(),
+    spotTime:  rawTime,
+    ...utcStamps(parseUtcTimestamp(rawTime)),
+    comments:  String(raw.comments || '').trim(),
+    spotter:   String(raw.spotter || '').trim(),
+    source:    srcName,
+  };
 }
 
 // --- SOTA API source ---
 
 function parseSotaSpot(raw, srcName) {
-  try {
-    const freqMhz = parseFloat(raw.frequency);
-    if (isNaN(freqMhz) || freqMhz <= 0) return null;
-    const freqKhz  = String((freqMhz * 1000).toFixed(1));
-    const months   = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    const rawTime  = raw.timeStamp || raw.timestamp || '';
-    const dt       = rawTime ? new Date(rawTime.endsWith('Z') ? rawTime : rawTime + 'Z') : new Date();
-    const time     = `${String(dt.getUTCHours()).padStart(2,'0')}${String(dt.getUTCMinutes()).padStart(2,'0')}Z`;
-    const date     = `${String(dt.getUTCDate()).padStart(2,'0')}-${months[dt.getUTCMonth()]}-${dt.getUTCFullYear()}`;
-    const summitShort = (raw.summitCode || '').trim();
-    const assoc       = (raw.associationCode || '').trim();
-    const summit      = assoc && summitShort ? `${assoc}/${summitShort}` : summitShort;
-    // summitDetails is a plain string like "Gehrenberg, 754m, 8 points"
-    const summitDetailsStr = typeof raw.summitDetails === 'string' ? raw.summitDetails : '';
-    const summitName  = (raw.summitName || summitDetailsStr.split(',')[0] || '').trim();
-    const region      = (raw.regionCode || '').trim();
-    return {
-      spotId:      raw.id,
-      activator:   (raw.activatorCallsign || raw.callsign || '').trim(),
-      spotter:     (raw.callsign || '').trim(),
-      frequency:   raw.frequency || '',
-      freq:        freqKhz,
-      band:        freqToBand(freqKhz),
-      mode:        detectMode(raw.mode || raw.comments || '', freqKhz),
-      summit,
-      summitName,
-      association: assoc,
-      region,
-      spotTime:    rawTime,
-      time,
-      date,
-      comments:    (raw.comments || '').trim(),
-      source:      srcName,
-    };
-  } catch (_) { return null; }
+  const freqMhz = parseFloat(raw.frequency);
+  if (isNaN(freqMhz) || freqMhz <= 0) return null;
+  const freqKhz     = String((freqMhz * 1000).toFixed(1));
+  const rawTime     = String(raw.timeStamp || raw.timestamp || '');
+  const summitShort = String(raw.summitCode || '').trim();
+  const assoc       = String(raw.associationCode || '').trim();
+  // summitDetails is a plain string like "Gehrenberg, 754m, 8 points"
+  const summitDetailsStr = typeof raw.summitDetails === 'string' ? raw.summitDetails : '';
+  return {
+    spotId:      raw.id,
+    activator:   String(raw.activatorCallsign || raw.callsign || '').trim(),
+    spotter:     String(raw.callsign || '').trim(),
+    frequency:   raw.frequency || '',
+    freq:        freqKhz,
+    band:        freqToBand(freqKhz),
+    mode:        detectMode(raw.mode || raw.comments || '', freqKhz),
+    summit:      assoc && summitShort ? `${assoc}/${summitShort}` : summitShort,
+    summitName:  String(raw.summitName || summitDetailsStr.split(',')[0] || '').trim(),
+    association: assoc,
+    region:      String(raw.regionCode || '').trim(),
+    spotTime:    rawTime,
+    ...utcStamps(parseUtcTimestamp(rawTime)),
+    comments:    String(raw.comments || '').trim(),
+    source:      srcName,
+  };
 }
 
-async function pollSotaSource(srcName) {
+// POTA and SOTA are both "JSON array of spots" APIs; only the row parser and message differ
+const JSON_SPOT_APIS = {
+  'pota-api': { label: 'POTA', parse: parsePotaSpot, message: 'pota_refresh' },
+  'sota-api': { label: 'SOTA', parse: parseSotaSpot, message: 'sota_refresh' },
+};
+
+async function pollJsonSpotSource(srcName) {
   const src = sourceStates.get(srcName);
-  if (!src || src.type !== 'sota-api') return;
-  httpLog(srcName, `Polling ${src.config.url}…`);
+  const api = src && JSON_SPOT_APIS[src.type];
+  if (!api) return;
   try {
-    const body     = await httpGet(src.config.url);
-    const rawSpots = JSON.parse(body);
-    if (!Array.isArray(rawSpots)) throw new Error('SOTA API did not return an array');
-    httpLog(srcName, `Fetched ${rawSpots.length} SOTA spots`);
-    if (rawSpots.length > 0) httpLog(srcName, `  RAW[0]: ${JSON.stringify(rawSpots[0])}`);
-    const parsed = rawSpots.map(r => parseSotaSpot(r, srcName)).filter(Boolean);
-    httpLog(srcName, `Parsed ${parsed.length} valid SOTA spots`);
-    broadcast({ type: 'sota_refresh', data: parsed });
+    const rawSpots = JSON.parse(await httpGet(src.config.url));
+    if (!Array.isArray(rawSpots)) throw new Error(`${api.label} API did not return a list of spots`);
+    const parsed = [];
+    let unreadable = 0;
+    for (const raw of rawSpots) {
+      let spot = null;
+      // One malformed row must not discard the rest of the poll; it is counted and reported below
+      try { spot = api.parse(raw || {}, srcName); } catch (_) { spot = null; }
+      if (spot) parsed.push(spot); else unreadable++;
+    }
+    httpLog(srcName, `Fetched ${rawSpots.length} ${api.label} spots: ${parsed.length} usable, ${unreadable} unreadable`);
+    // Entries came back but not one was a spot: the feed has changed or been withdrawn.
+    // Showing that as "connected, 0 spots" would look like a quiet band, so report it as a failure.
+    if (rawSpots.length && !parsed.length) {
+      throw new Error(`${api.label} feed returned ${rawSpots.length} entries but none were readable spots — the feed may have changed`);
+    }
+    broadcast({ type: api.message, data: parsed });
     src.status = 'live';
     broadcastCompositeStatus();
   } catch (e) {
-    src.status = 'error';
-    broadcast({ type: 'error', data: { message: `${srcName}: ${e.message}` } });
-    broadcastCompositeStatus();
+    reportPollError(src, e);
   }
 }
 
-function scheduleSotaPoll(srcName) {
-  const src = sourceStates.get(srcName);
-  if (!src || src.type !== 'sota-api') return;
-  const intervalMs = (src.config.pollSeconds || 60) * 1000;
-  src.pollTimer = setTimeout(async () => { await pollSotaSource(srcName); scheduleSotaPoll(srcName); }, intervalMs);
+// --- Polled sources: one lifecycle for every source that is fetched on a timer ---
+
+// Poll function for a source type, or undefined when the type is not a polled source
+function pollerFor(type) {
+  if (type === 'http')        return pollHttpSource;
+  if (JSON_SPOT_APIS[type])   return pollJsonSpotSource;
+  if (isSeSourceType(type))   return pollSeSource;
+  return undefined;
 }
 
-function startSotaSource(config) {
-  const srcName = config.name;
-  sourceStates.set(srcName, { type: 'sota-api', config, pollTimer: null, status: 'polling' });
+// Poll, then schedule the next poll — for as long as this exact source instance is running.
+// The identity check stops a poll that finishes after Disconnect/Connect from starting a
+// second, never-cancelled timer chain.
+async function runPollLoop(src) {
+  try {
+    await pollerFor(src.type)(src.config.name);
+  } catch (e) {
+    // Pollers report their own fetch failures; this is the net for anything unexpected, so one
+    // bad poll is shown to the user and the next poll still happens.
+    reportPollError(src, e);
+  }
+  if (!isCurrentSource(src)) return;
+  src.pollTimer = setTimeout(() => runPollLoop(src), src.config.pollSeconds * 1000);
+}
+
+function startPolledSource(config) {
+  const src = { type: config.type, config, pollTimer: null, status: 'polling' };
+  sourceStates.set(config.name, src);
+  if (isSeSourceType(config.type)) broadcast({ type: 'se_loading', data: { source: config.name } });
   broadcastCompositeStatus();
-  pollSotaSource(srcName).then(() => scheduleSotaPoll(srcName));
+  runPollLoop(src);
 }
 
 // --- RBN telnet source ---
@@ -883,8 +898,6 @@ function parseRbnSpot(line, srcName) {
   const m = RE_RBN.exec(line);
   if (!m) return null;
   const [, skimmer, freq, heardCall, mode, signalDb, speed, type, time] = m;
-  const now = new Date();
-  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   return {
     id:          ++rbnSeq,
     heardCall:   heardCall.trim(),
@@ -896,21 +909,26 @@ function parseRbnSpot(line, srcName) {
     type:        (type || '').trim(),
     skimmerCall: skimmer.replace(/-[#@]\d*$/, '').trim(),
     time,
-    spotTime:    now.toISOString(),
+    spotTime:    new Date().toISOString(),
     source:      srcName || '',
     raw:         line.trim(),
   };
 }
 
+// Shortly after the callsign is sent the feed is usable, whether or not the node says anything more
+function setRbnLiveSoon(srcName) {
+  setTimeout(() => {
+    const src = sourceStates.get(srcName);
+    if (src && src.status === 'logging_in') setRbnLive(srcName);
+  }, LOGIN_SETTLE_MS);
+}
+
 function advanceRbnLoginFor(srcName, line) {
   const src = sourceStates.get(srcName);
-  if (!src || src.status !== 'logging_in') return;
+  if (!src || !src.socket || src.status !== 'logging_in') return;
   if (/login:|call\s*sign:|please enter your call/i.test(line)) {
     src.socket.write(src.callsign + '\r\n');
-    setTimeout(() => {
-      const s = sourceStates.get(srcName);
-      if (s && s.status === 'logging_in') setRbnLive(srcName);
-    }, 1500);
+    setRbnLiveSoon(srcName);
   }
 }
 
@@ -919,8 +937,8 @@ function setRbnLive(srcName) {
   if (!src || src.status === 'live') return;
   src.status = 'live';
   broadcastCompositeStatus();
-  setTimeout(() => issueShSkimmer(srcName), 2000);
-  src.skimmerInterval = setInterval(() => issueShSkimmer(srcName), 3600000);
+  setTimeout(() => issueShSkimmer(srcName), RBN_SKIMMER_FIRST_QUERY_MS);
+  src.skimmerInterval = setInterval(() => issueShSkimmer(srcName), RBN_SKIMMER_REQUERY_MS);
 }
 
 function issueShSkimmer(srcName) {
@@ -939,7 +957,7 @@ function issueShSkimmer(srcName) {
       processSkimmerList(srcName, s.skimmerBuf || []);
       s.skimmerBuf = [];
     }
-  }, 10000);
+  }, RBN_SKIMMER_REPLY_WAIT_MS);
 }
 
 function processSkimmerList(srcName, entries) {
@@ -983,53 +1001,25 @@ function onRbnData(srcName, chunk) {
 
 function openRbnSource(config, callsign) {
   const srcName = config.name;
-  sourceStates.set(srcName, {
+  const src = {
     type: 'rbn-telnet', config, callsign,
     socket: null, buffer: '', loginTimer: null, status: 'connecting',
     inSkimmerList: false, skimmerBuf: [], skimmerTimeout: null, skimmerInterval: null,
-  });
+  };
+  sourceStates.set(srcName, src);
   broadcastCompositeStatus();
-  broadcast({ type: 'console', data: { line: `Connecting to ${config.host}:${config.port}…`, parsed: false, source: srcName } });
-
-  const sock = net.createConnection({ host: config.host, port: config.port }, () => {
-    const src = sourceStates.get(srcName);
-    if (!src) return;
-    src.status = 'logging_in';
-    broadcast({ type: 'console', data: { line: `TCP connected — waiting for login prompt…`, parsed: false, source: srcName } });
-    src.loginTimer = setTimeout(() => {
-      src.loginTimer = null;
-      if (src && src.status === 'logging_in') {
-        broadcast({ type: 'console', data: { line: `No prompt received — sending callsign ${callsign}`, parsed: false, source: srcName } });
-        sock.write(callsign + '\r\n');
-        setTimeout(() => {
-          const s = sourceStates.get(srcName);
-          if (s && s.status === 'logging_in') setRbnLive(srcName);
-        }, 1500);
-      }
-    }, 3000);
+  const say = line => broadcast({ type: 'console', data: { line, parsed: false, source: srcName } });
+  say(`Connecting to ${config.host}:${config.port}…`);
+  openTelnetSocket(src, {
+    onData: onRbnData,
+    idleTimeoutMs: RBN_IDLE_TIMEOUT_MS,
+    onConnected: () => say('TCP connected — waiting for login prompt…'),
+    onNoPrompt: (sock) => {
+      say(`No prompt received — sending callsign ${callsign}`);
+      sock.write(callsign + '\r\n');
+      setRbnLiveSoon(srcName);
+    },
   });
-
-  sock.setTimeout(30000);
-  sock.on('timeout', () => {
-    broadcast({ type: 'console', data: { line: `Connection timed out`, parsed: false, source: srcName } });
-    sock.destroy();
-  });
-  sock.on('data', (chunk) => onRbnData(srcName, chunk));
-  sock.on('error', (err) => {
-    broadcast({ type: 'error', data: { message: `${srcName}: ${err.message}` } });
-    const src = sourceStates.get(srcName);
-    if (src) { if (src.loginTimer) { clearTimeout(src.loginTimer); src.loginTimer = null; } src.socket = null; src.status = 'error'; }
-    broadcastCompositeStatus();
-  });
-  sock.on('close', () => {
-    const src = sourceStates.get(srcName);
-    if (src && src.status !== 'idle') {
-      if (src.loginTimer) { clearTimeout(src.loginTimer); src.loginTimer = null; }
-      src.socket = null; src.status = 'error';
-      broadcastCompositeStatus();
-    }
-  });
-  sourceStates.get(srcName).socket = sock;
 }
 
 // --- Special Events: shared parsing helpers ---
@@ -1534,22 +1524,38 @@ async function pollSeSource(srcName) {
   broadcastCompositeStatus();
 }
 
-function scheduleSeSourcePoll(srcName) {
-  const src = sourceStates.get(srcName);
-  if (!src || !isSeSourceType(src.type)) return;
-  const intervalMs = (src.config.pollSeconds || 21600) * 1000;
-  src.pollTimer = setTimeout(async () => {
-    await pollSeSource(srcName);
-    scheduleSeSourcePoll(srcName);
-  }, intervalMs);
+// --- Config files ---
+
+// Write a file so a crash or power loss mid-write can never leave it half-written:
+// the content goes to a temp file beside the target, then replaces it in one rename.
+function writeFileAtomic(file, content) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, content, 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rm(tmp, { force: true }, () => {});   // best effort: the original error is what matters
+    throw e;
+  }
 }
 
-function startSeSource(config) {
-  const srcName = config.name;
-  sourceStates.set(srcName, { type: config.type, config, pollTimer: null, status: 'polling' });
-  broadcast({ type: 'se_loading', data: { source: srcName } });
-  broadcastCompositeStatus();
-  pollSeSource(srcName).then(() => scheduleSeSourcePoll(srcName));
+// Map with a size cap and an entry lifetime, so lookups cached during a long session
+// cannot grow without bound or serve day-old answers.
+function makeBoundedCache(maxEntries, ttlMs) {
+  const map = new Map();
+  return {
+    get(key) {
+      const hit = map.get(key);
+      if (!hit) return undefined;
+      if (Date.now() - hit.at > ttlMs) { map.delete(key); return undefined; }
+      return hit.value;
+    },
+    set(key, value) {
+      map.delete(key);                                   // re-insert so the newest entry is last
+      map.set(key, { value, at: Date.now() });
+      if (map.size > maxEntries) map.delete(map.keys().next().value);   // drop the oldest
+    },
+  };
 }
 
 // --- QRZ XML Lookup ---
@@ -1561,7 +1567,7 @@ const qrz = {
   password:   '',
   enabled:    false,
   sessionKey: null,
-  cache:      new Map(),
+  cache:      makeBoundedCache(LOOKUP_CACHE_MAX_ENTRIES, LOOKUP_CACHE_TTL_MS),
 };
 
 function loadEnvFile() {
@@ -1571,19 +1577,25 @@ function loadEnvFile() {
       const m = /^([A-Z_]+)=(.*)$/.exec(line.trim());
       if (m) process.env[m[1]] = m[2];
     }
-  } catch (_) {}
+  } catch (e) {
+    // No .env yet is normal on first run (QRZ simply stays unconfigured); anything else is worth knowing
+    if (e.code !== 'ENOENT') console.error('[qrz] could not read .env:', e.message);
+  }
   qrz.username = process.env.QRZ_USERNAME || '';
   qrz.password = process.env.QRZ_PASSWORD || '';
   qrz.enabled  = process.env.QRZ_ENABLED === 'true';
 }
 
+// Throws when the values cannot be stored or the file cannot be written; in-memory settings
+// change only after the file is safely on disk.
 function saveEnvFile(username, password, enabled) {
+  if (/[\r\n]/.test(username + password)) throw new Error('QRZ username and password cannot contain line breaks');
   const content = [
     `QRZ_USERNAME=${username}`,
     `QRZ_PASSWORD=${password}`,
     `QRZ_ENABLED=${enabled ? 'true' : 'false'}`,
   ].join('\n') + '\n';
-  fs.writeFileSync(ENV_FILE, content, 'utf8');
+  writeFileAtomic(ENV_FILE, content);
   qrz.username   = username;
   qrz.password   = password;
   qrz.enabled    = enabled;
@@ -1597,7 +1609,7 @@ function xmlVal(xml, tag) {
 
 async function qrzLogin() {
   const xml = await httpGet(
-    `https://xmldata.qrz.com/xml/current/?username=${encodeURIComponent(qrz.username)};password=${encodeURIComponent(qrz.password)};agent=dxspots-1.0`
+    `${QRZ_XML_URL}?username=${encodeURIComponent(qrz.username)};password=${encodeURIComponent(qrz.password)};agent=${QRZ_AGENT}`
   );
   const key = xmlVal(xml, 'Key');
   const err = xmlVal(xml, 'Error');
@@ -1607,11 +1619,12 @@ async function qrzLogin() {
 }
 
 async function qrzLookup(call) {
-  if (qrz.cache.has(call)) return qrz.cache.get(call);
+  const cached = qrz.cache.get(call);
+  if (cached) return cached;
   if (!qrz.sessionKey) await qrzLogin();
 
   const doFetch = () => httpGet(
-    `https://xmldata.qrz.com/xml/current/?s=${qrz.sessionKey};callsign=${encodeURIComponent(call)}`
+    `${QRZ_XML_URL}?s=${qrz.sessionKey};callsign=${encodeURIComponent(call)}`
   );
 
   let xml = await doFetch();
@@ -1643,59 +1656,62 @@ async function qrzLookup(call) {
 
 // --- HRD Logbook Dupe Check ---
 
-const { exec } = require('child_process');
-const os       = require('os');
-
 const DUPE_CONFIG_PATH = path.join(__dirname, 'dupe-config.json');
+
+// Where Ham Radio Deluxe keeps its logbook for the current Windows user (changeable in Configure)
+const DEFAULT_HRD_LOG_PATH = path.join(
+  process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+  'HRDLLC', 'HRD Logbook', 'HRD My Logbook.mdb');
+
+const DUPE_WINDOWS = {
+  '24h':  { ms: 24 * HOUR_MS, label: 'last 24 hours' },
+  '48h':  { ms: 48 * HOUR_MS, label: 'last 48 hours' },
+  '72h':  { ms: 72 * HOUR_MS, label: 'last 72 hours' },
+  '1w':   { ms: 7 * DAY_MS,   label: 'last 1 week' },
+  'ever': { ms: Infinity,     label: 'ever' },
+};
+const DUPE_CUSTOM_UNITS  = { hours: HOUR_MS, days: DAY_MS, weeks: 7 * DAY_MS };
+const DUPE_DEFAULT_WINDOW = '24h';
+const isDupeWindowType = t => t === 'custom' || Object.prototype.hasOwnProperty.call(DUPE_WINDOWS, t);
 
 let dupeConfig = {
   enabled:     false,
-  mdbPath:     'C:\\Users\\jim\\AppData\\Roaming\\HRDLLC\\HRD Logbook\\HRD My Logbook.mdb',
-  windowType:  '24h',
+  mdbPath:     DEFAULT_HRD_LOG_PATH,
+  windowType:  DUPE_DEFAULT_WINDOW,
   customValue: 7,
   customUnit:  'days',
 };
 
 function loadDupeConfig() {
   try {
-    if (fs.existsSync(DUPE_CONFIG_PATH)) {
-      Object.assign(dupeConfig, JSON.parse(fs.readFileSync(DUPE_CONFIG_PATH, 'utf8')));
-    }
-  } catch (_) {}
+    Object.assign(dupeConfig, JSON.parse(fs.readFileSync(DUPE_CONFIG_PATH, 'utf8')));
+  } catch (e) {
+    // No file yet is normal on first run; a damaged file falls back to defaults, loudly
+    if (e.code !== 'ENOENT') console.error('[dupe] could not read dupe-config.json, using defaults:', e.message);
+  }
 }
 
+// Throws when the file cannot be written; the in-memory settings change only after it is saved
 function saveDupeConfig(cfg) {
-  Object.assign(dupeConfig, cfg);
-  try { fs.writeFileSync(DUPE_CONFIG_PATH, JSON.stringify(dupeConfig, null, 2)); } catch (_) {}
+  const next = { ...dupeConfig, ...cfg };
+  writeFileAtomic(DUPE_CONFIG_PATH, JSON.stringify(next, null, 2));
+  dupeConfig = next;
 }
 
-function dupeWindowMs(cfg) {
-  switch (cfg.windowType) {
-    case '24h':   return 24 * 3600000;
-    case '48h':   return 48 * 3600000;
-    case '72h':   return 72 * 3600000;
-    case '1w':    return 7 * 86400000;
-    case 'ever':  return Infinity;
-    case 'custom': {
-      const v = Number(cfg.customValue) || 7;
-      if (cfg.customUnit === 'hours') return v * 3600000;
-      if (cfg.customUnit === 'weeks') return v * 7 * 86400000;
-      return v * 86400000;
-    }
-    default: return 24 * 3600000;
-  }
+// The log path is placed inside a database connection string and a PowerShell script, so it must
+// be a plain Access database path with none of the characters that could break out of either.
+function isSafeMdbPath(p) {
+  return typeof p === 'string' && p.length <= 400 && /\.(mdb|accdb)$/i.test(p) && !/[;"\r\n\0]/.test(p);
 }
 
-function dupeWindowLabel(cfg) {
-  switch (cfg.windowType) {
-    case '24h':  return 'last 24 hours';
-    case '48h':  return 'last 48 hours';
-    case '72h':  return 'last 72 hours';
-    case '1w':   return 'last 1 week';
-    case 'ever': return 'ever';
-    case 'custom': return `last ${cfg.customValue} ${cfg.customUnit}`;
-    default:     return 'last 24 hours';
+// { ms, label } for the configured dupe window
+function dupeWindow(cfg) {
+  if (cfg.windowType === 'custom') {
+    const count = Number(cfg.customValue) || 7;
+    const unit  = Object.prototype.hasOwnProperty.call(DUPE_CUSTOM_UNITS, cfg.customUnit) ? cfg.customUnit : 'days';
+    return { ms: count * DUPE_CUSTOM_UNITS[unit], label: `last ${count} ${unit}` };
   }
+  return DUPE_WINDOWS[cfg.windowType] || DUPE_WINDOWS[DUPE_DEFAULT_WINDOW];
 }
 
 const HRD_MODE_MAP = {
@@ -1712,7 +1728,8 @@ function normalizeHrdMode(mode) {
   return HRD_MODE_MAP[upper] || 'Digital';
 }
 
-function normalizeIssMode(mode) {
+// Mode as shown on a spot row -> the three classes the dupe check compares (CW / Voice / Digital)
+function normalizeSpotMode(mode) {
   if (!mode) return 'Digital';
   const upper = String(mode).trim().toUpperCase();
   if (upper === 'CW') return 'CW';
@@ -1723,6 +1740,7 @@ function normalizeIssMode(mode) {
 async function queryHrdContacts(call) {
   const mdbPath = dupeConfig.mdbPath;
   if (!mdbPath) throw new Error('HRD log path not configured');
+  if (!isSafeMdbPath(mdbPath)) throw new Error('HRD log path is not a valid .mdb file path — check Configure');
 
   // Sanitize inputs for embedding in a PowerShell script string
   const safeCall  = call.toUpperCase().replace(/[^A-Z0-9/\-]/g, '');
@@ -1738,6 +1756,7 @@ try {
   # Mode=17 = adModeRead(1) | adModeShareDenyNone(16)
   # Opens read-only without holding any locks, so HRD can keep writing concurrently.
   $opened = $false
+  # The ACE provider is tried first; when it is not installed the Jet provider below is used instead
   try { $conn.Open('Provider=Microsoft.ACE.OLEDB.12.0;Data Source=${psPath};Mode=17;Jet OLEDB:Database Locking Mode=0'); $opened = $true } catch {}
   if (-not $opened) { $conn.Open('Provider=Microsoft.Jet.OLEDB.4.0;Data Source=${psPath};Mode=17;Jet OLEDB:Database Locking Mode=0') }
   $sql = "SELECT COL_CALL,COL_BAND,COL_MODE,COL_FREQ,COL_TIME_ON FROM TABLE_HRD_CONTACTS_V01 WHERE COL_CALL='${safeCall}' ORDER BY COL_TIME_ON DESC"
@@ -1762,37 +1781,85 @@ try {
 `;
 
   return new Promise((resolve, reject) => {
-    const tmp = path.join(os.tmpdir(), `hrd_${Date.now()}.ps1`);
-    try { fs.writeFileSync(tmp, ps1, 'utf8'); } catch (e) { return reject(new Error('Cannot write temp file: ' + e.message)); }
+    // Unpredictable name + exclusive create: another program cannot pre-plant or swap the script
+    const tmp = path.join(os.tmpdir(), `spoton_hrd_${crypto.randomBytes(8).toString('hex')}.ps1`);
+    try { fs.writeFileSync(tmp, ps1, { encoding: 'utf8', flag: 'wx' }); }
+    catch (e) { return reject(new Error('Cannot write temp file: ' + e.message)); }
 
-    exec(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${tmp}"`, { timeout: 20000, encoding: 'utf8' }, (err, stdout, stderr) => {
-      fs.unlink(tmp, () => {});
-      if (stderr && stderr.trim()) console.log('[HRD] stderr:', stderr.trim());
+    // execFile passes arguments directly (no command shell). ExecutionPolicy Bypass applies to
+    // this one process only and is needed because the generated script is unsigned.
+    const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmp];
+    execFile('powershell', args, { timeout: HRD_QUERY_TIMEOUT_MS, encoding: 'utf8', windowsHide: true }, (err, stdout, stderr) => {
+      fs.unlink(tmp, (unlinkErr) => {
+        if (unlinkErr) console.error('[HRD] could not remove temp script:', unlinkErr.message);
+      });
+      if (stderr && stderr.trim()) console.error('[HRD] stderr:', stderr.trim());
       const out = (stdout || '').trim();
       if (!out) {
         const detail = err ? (stderr || '').trim() || err.message : 'no output from PowerShell';
         return reject(new Error('HRD query produced no output: ' + detail));
       }
-      try {
-        const result = JSON.parse(out);
-        if (result.error) return reject(new Error(result.error));
-        resolve(result.contacts || []);
-      } catch (_) {
-        reject(new Error('Unexpected database response: ' + out.slice(0, 300)));
-      }
+      let result;
+      try { result = JSON.parse(out); }
+      catch (_) { return reject(new Error('Unexpected database response: ' + out.slice(0, 300))); }
+      if (result.error) return reject(new Error(result.error));
+      resolve(result.contacts || []);
     });
   });
 }
 
-// Parse HRD COL_TIME_ON: "MM/DD/YYYY HH:MM:SS" (stored as UTC)
+// Parse HRD COL_TIME_ON: "MM/DD/YYYY HH:MM:SS" (stored as UTC). Returns 0 when unreadable.
 function parseHrdDate(timeOn) {
-  try {
-    const s = String(timeOn || '').trim();
-    // MM/DD/YYYY HH:MM:SS
-    const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})$/);
-    if (!m) return 0;
-    return new Date(`${m[3]}-${m[1]}-${m[2]}T${m[4]}:${m[5]}:${m[6]}Z`).getTime();
-  } catch (_) { return 0; }
+  const m = String(timeOn || '').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})$/);
+  if (!m) return 0;
+  return new Date(`${m[3]}-${m[1]}-${m[2]}T${m[4]}:${m[5]}:${m[6]}Z`).getTime() || 0;
+}
+
+// --- Source requests from the browser ---
+
+const isTelnetType = type => type === 'telnet' || type === 'rbn-telnet';
+
+const cleanCallsign = raw => {
+  const call = String(raw || '').trim().toUpperCase();
+  return CALLSIGN_RE.test(call) ? call : '';
+};
+
+// Check a source definition sent by the browser and return a clean copy holding only the
+// fields the server uses. Returns { config } or { problem } (a plain-English reason).
+function sanitizeSource(raw) {
+  if (!raw || typeof raw !== 'object') return { problem: 'not a source definition' };
+  const name = String(raw.name || '').trim().slice(0, SOURCE_NAME_MAX_LENGTH);
+  const type = String(raw.type || '');
+  if (!name) return { problem: 'source has no name' };
+
+  if (isTelnetType(type)) {
+    const host = String(raw.host || '').trim();
+    const port = Number(raw.port);
+    if (!HOSTNAME_RE.test(host))                               return { problem: `${name}: host name is not valid` };
+    if (!Number.isInteger(port) || port < 1 || port > 65535)   return { problem: `${name}: port must be 1-65535` };
+    return { config: { name, type, host, port } };
+  }
+
+  if (pollerFor(type)) {
+    const url = String(raw.url || '').trim();
+    if (!/^https?:\/\/\S+$/i.test(url)) return { problem: `${name}: address must start with http:// or https://` };
+    const fallback    = isSeSourceType(type) ? SE_DEFAULT_POLL_SECONDS : SPOT_DEFAULT_POLL_SECONDS;
+    const wanted      = Number(raw.pollSeconds) || fallback;
+    const pollSeconds = Math.min(MAX_POLL_SECONDS, Math.max(MIN_POLL_SECONDS, Math.round(wanted)));
+    const config = { name, type, url, pollSeconds };
+    const maxPages = parseInt(raw.maxPages, 10);
+    if (maxPages > 0) config.maxPages = Math.min(maxPages, SE_MAX_PAGES_LIMIT);
+    return { config };
+  }
+
+  return { problem: `${name}: unknown source type "${type}"` };
+}
+
+// Start one validated source
+function startSource(config, callsign) {
+  if      (config.type === 'telnet')     openTelnetSource(config, callsign);
+  else if (config.type === 'rbn-telnet') openRbnSource(config, callsign);
+  else                                   startPolledSource(config);
 }
 
 // --- Express app ---
@@ -1802,28 +1869,34 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.post('/api/connect', (req, res) => {
-  const { callsign, sources } = req.body || {};
-  if (!callsign || !Array.isArray(sources) || !sources.length) {
-    return res.status(400).json({ error: 'callsign and sources are required' });
+  const { sources } = req.body || {};
+  const callsign = cleanCallsign((req.body || {}).callsign);
+  if (!callsign)                                return res.status(400).json({ error: 'A valid callsign is required' });
+  if (!Array.isArray(sources) || !sources.length) return res.status(400).json({ error: 'At least one source is required' });
+  if (sources.length > MAX_SOURCES)             return res.status(400).json({ error: `Too many sources (limit ${MAX_SOURCES})` });
+
+  const configs = [], problems = [];
+  for (const raw of sources) {
+    const { config, problem } = sanitizeSource(raw);
+    if (config) configs.push(config); else problems.push(problem);
   }
-  stopAllSources();
-  broadcast({ type: 'console', data: { line: `Starting: ${sources.map(s => `${s.name}(${s.type})`).join(', ')}`, parsed: false, source: '' } });
-  for (const src of sources) {
-    if (src.type === 'telnet' && src.host && src.port) {
-      openTelnetSource(src, callsign.trim());
-    } else if (src.type === 'http' && src.url) {
-      startHttpSource(src);
-    } else if (src.type === 'pota-api' && src.url) {
-      startPotaSource(src);
-    } else if (src.type === 'sota-api' && src.url) {
-      startSotaSource(src);
-    } else if (src.type === 'rbn-telnet' && src.host && src.port) {
-      openRbnSource(src, callsign.trim());
-    } else if (isSeSourceType(src.type) && src.url) {
-      startSeSource(src);
-    }
+  if (!configs.length) return res.status(400).json({ error: `No usable sources: ${problems.join('; ')}` });
+
+  // Connect replaces the sources it manages. An RBN feed is started and stopped from its own
+  // tab, so one that is running and not part of this request is left alone (it used to be
+  // silently dropped here, leaving the RBN tab showing spots from a feed that had stopped).
+  const requested = new Set(configs.map(c => c.name));
+  for (const [name, src] of sourceStates) {
+    if (src.type === 'rbn-telnet' && !requested.has(name)) continue;
+    stopSource(src);
+    sourceStates.delete(name);
   }
-  res.json({ status: 'connecting' });
+
+  broadcast({ type: 'console', data: { line: `Starting: ${configs.map(s => `${s.name}(${s.type})`).join(', ')}`, parsed: false, source: '' } });
+  for (const problem of problems) broadcast({ type: 'error', data: { message: `Source skipped — ${problem}` } });
+  for (const config of configs) startSource(config, callsign);
+  broadcastCompositeStatus();
+  res.json({ status: 'connecting', started: configs.length, skipped: problems });
 });
 
 app.post('/api/disconnect', (_req, res) => {
@@ -1832,18 +1905,13 @@ app.post('/api/disconnect', (_req, res) => {
 });
 
 app.post('/api/source/start', (req, res) => {
-  const { source, callsign } = req.body || {};
-  if (!source || !source.name || !callsign) {
-    return res.status(400).json({ error: 'source and callsign required' });
-  }
-  if (sourceStates.has(source.name)) {
-    return res.json({ status: 'already_running' });
-  }
-  if (source.type === 'rbn-telnet' && source.host && source.port) {
-    openRbnSource(source, callsign.trim());
-    return res.json({ status: 'starting' });
-  }
-  res.status(400).json({ error: 'Unsupported source type for individual start' });
+  const callsign = cleanCallsign((req.body || {}).callsign);
+  if (!callsign) return res.status(400).json({ error: 'A valid callsign is required' });
+  const { config, problem } = sanitizeSource((req.body || {}).source);
+  if (!config) return res.status(400).json({ error: problem });
+  if (sourceStates.has(config.name)) return res.json({ status: 'already_running' });
+  startSource(config, callsign);
+  res.json({ status: 'starting' });
 });
 
 app.post('/api/source/stop', (req, res) => {
@@ -1851,17 +1919,7 @@ app.post('/api/source/stop', (req, res) => {
   if (!name) return res.status(400).json({ error: 'name required' });
   const src = sourceStates.get(name);
   if (!src) return res.json({ status: 'not_running' });
-  if (src.type === 'rbn-telnet') {
-    if (src.loginTimer)      { clearTimeout(src.loginTimer); src.loginTimer = null; }
-    if (src.skimmerTimeout)  { clearTimeout(src.skimmerTimeout); src.skimmerTimeout = null; }
-    if (src.skimmerInterval) { clearInterval(src.skimmerInterval); src.skimmerInterval = null; }
-    if (src.socket)          { src.socket.destroy(); src.socket = null; }
-  } else if (src.type === 'telnet') {
-    if (src.loginTimer) { clearTimeout(src.loginTimer); src.loginTimer = null; }
-    if (src.socket)     { src.socket.destroy(); src.socket = null; }
-  } else if (src.pollTimer) {
-    clearTimeout(src.pollTimer);
-  }
+  stopSource(src);
   sourceStates.delete(name);
   broadcastCompositeStatus();
   res.json({ status: 'stopped' });
@@ -1875,7 +1933,11 @@ app.post('/api/qrz/credentials', (req, res) => {
   const { username = '', password = '', enabled = false } = req.body || {};
   const finalUser = String(username).trim() || qrz.username;
   const finalPass = String(password)        || qrz.password;
-  saveEnvFile(finalUser, finalPass, Boolean(enabled));
+  try {
+    saveEnvFile(finalUser, finalPass, Boolean(enabled));
+  } catch (e) {
+    return res.status(500).json({ error: `QRZ settings were not saved: ${e.message}` });
+  }
   res.json({ ok: true, enabled: qrz.enabled, configured: !!(qrz.username && qrz.password) });
 });
 
@@ -1890,44 +1952,35 @@ app.post('/api/qrz/test', async (_req, res) => {
 app.get('/api/qrz/lookup', async (req, res) => {
   const call = String(req.query.call || '').trim().toUpperCase();
   if (!call) return res.status(400).json({ error: 'call is required' });
+  if (!CALLSIGN_RE.test(call)) return res.status(400).json({ error: 'Not a valid callsign' });
   if (!qrz.enabled) return res.status(403).json({ error: 'QRZ lookup is disabled' });
   if (!qrz.username || !qrz.password) return res.status(403).json({ error: 'QRZ credentials not configured' });
   try { res.json(await qrzLookup(call)); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-const potaParkCache  = new Map();
-const sotaSummitCache = new Map();
+// Park / summit detail lookups: validate the reference, fetch once, remember the answer
+function referenceLookupRoute(route, refPattern, urlFor) {
+  const cache = makeBoundedCache(LOOKUP_CACHE_MAX_ENTRIES, LOOKUP_CACHE_TTL_MS);
+  app.get(route, async (req, res) => {
+    const ref = String(req.query.ref || '').trim().toUpperCase();
+    if (!ref) return res.status(400).json({ error: 'ref is required' });
+    if (!refPattern.test(ref)) return res.status(400).json({ error: 'Invalid reference' });
+    const cached = cache.get(ref);
+    if (cached) return res.json(cached);
+    try {
+      const data = JSON.parse(await httpGet(urlFor(ref)));
+      cache.set(ref, data);
+      res.json(data);
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+}
 
-app.get('/api/pota/park', async (req, res) => {
-  const ref = String(req.query.ref || '').trim().toUpperCase();
-  if (!ref) return res.status(400).json({ error: 'ref is required' });
-  if (potaParkCache.has(ref)) return res.json(potaParkCache.get(ref));
-  try {
-    const body = await httpGet(`https://api.pota.app/park/${encodeURIComponent(ref)}`);
-    const data = JSON.parse(body);
-    potaParkCache.set(ref, data);
-    res.json(data);
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-app.get('/api/sota/summit', async (req, res) => {
-  const ref = String(req.query.ref || '').trim().toUpperCase();
-  if (!ref) return res.status(400).json({ error: 'ref is required' });
-  // Validate format: ASSOCIATION/REGION-NUMBER  e.g. W4/TN-001
-  if (!/^[A-Z0-9]+\/[A-Z0-9\-]+$/.test(ref)) return res.status(400).json({ error: 'Invalid summit reference' });
-  if (sotaSummitCache.has(ref)) return res.json(sotaSummitCache.get(ref));
-  try {
-    const body = await httpGet(`https://api2.sota.org.uk/api/summits/${ref}`);
-    const data = JSON.parse(body);
-    sotaSummitCache.set(ref, data);
-    res.json(data);
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
+// POTA reference: PROGRAM-NUMBER, e.g. US-1234.  SOTA: ASSOCIATION/REGION-NUMBER, e.g. W4/TN-001
+referenceLookupRoute('/api/pota/park',   /^[A-Z0-9]{1,6}-[A-Z0-9]{1,8}$/,  ref => `${POTA_PARK_URL}${encodeURIComponent(ref)}`);
+referenceLookupRoute('/api/sota/summit', /^[A-Z0-9]+\/[A-Z0-9\-]+$/,       ref => `${SOTA_SUMMIT_URL}${ref}`);
 
 app.get('/api/dupe-config', (_req, res) => {
   const { enabled, mdbPath, windowType, customValue, customUnit } = dupeConfig;
@@ -1936,13 +1989,25 @@ app.get('/api/dupe-config', (_req, res) => {
 
 app.post('/api/dupe-config', (req, res) => {
   const { enabled, mdbPath, windowType, customValue, customUnit } = req.body || {};
-  saveDupeConfig({
+  const next = {
     enabled:     Boolean(enabled),
-    mdbPath:     String(mdbPath     ?? dupeConfig.mdbPath),
+    mdbPath:     String(mdbPath     ?? dupeConfig.mdbPath).trim(),
     windowType:  String(windowType  ?? dupeConfig.windowType),
     customValue: Number(customValue ?? dupeConfig.customValue) || 1,
     customUnit:  String(customUnit  ?? dupeConfig.customUnit),
-  });
+  };
+  if (next.mdbPath && !isSafeMdbPath(next.mdbPath)) {
+    return res.status(400).json({ error: 'HRD log path must be the full path of a .mdb or .accdb file' });
+  }
+  if (!isDupeWindowType(next.windowType)) return res.status(400).json({ error: 'Unknown dupe window' });
+  if (!Object.prototype.hasOwnProperty.call(DUPE_CUSTOM_UNITS, next.customUnit)) {
+    return res.status(400).json({ error: 'Unknown dupe window unit' });
+  }
+  try {
+    saveDupeConfig(next);
+  } catch (e) {
+    return res.status(500).json({ error: `Dupe-check settings were not saved: ${e.message}` });
+  }
   res.json({ ok: true });
 });
 
@@ -1950,17 +2015,18 @@ app.post('/api/dupe-check', async (req, res) => {
   const { call, band, mode, windowType } = req.body || {};
   if (!call) return res.status(400).json({ error: 'call is required' });
   if (!dupeConfig.enabled) return res.status(403).json({ error: 'Dupe check is disabled' });
+  if (windowType && !isDupeWindowType(windowType)) return res.status(400).json({ error: 'Unknown dupe window' });
 
   try {
-    const contacts = await queryHrdContacts(call.toUpperCase().trim());
+    const contacts = await queryHrdContacts(String(call).toUpperCase().trim());
     const nowMs    = Date.now();
     const effCfg   = windowType ? { ...dupeConfig, windowType } : dupeConfig;
-    const windowMs = dupeWindowMs(effCfg);
-    const spotMode = mode ? normalizeIssMode(mode) : '';  // '' = any mode
+    const { ms: windowMs, label } = dupeWindow(effCfg);
+    const spotMode = mode ? normalizeSpotMode(mode) : '';  // '' = any mode
 
     const results = contacts.map(c => {
       const hrdNorm      = normalizeHrdMode(c.mode);
-      const bandMatch    = !band    || (c.band && c.band.toLowerCase() === band.toLowerCase());
+      const bandMatch    = !band    || (c.band && c.band.toLowerCase() === String(band).toLowerCase());
       const modeMatch    = !spotMode || hrdNorm === spotMode;
       const qsoMs        = parseHrdDate(c.timeOn);
       const withinWindow = windowMs === Infinity ? true : (nowMs - qsoMs) <= windowMs;
@@ -1971,8 +2037,7 @@ app.post('/api/dupe-check', async (req, res) => {
 
     const hasDupe      = results.some(r => r.isDupe);
     const workedBefore = !hasDupe && results.some(r => r.bandMatch && r.modeMatch);
-    const label        = dupeWindowLabel(effCfg);
-    const callUpper    = call.toUpperCase();
+    const callUpper    = String(call).toUpperCase();
     const bandStr      = band     || 'any band';
     const modeStr      = spotMode || 'any mode';
 
@@ -1991,23 +2056,19 @@ app.get('/api/special-events', (_req, res) => {
   res.json(seStatePayload());
 });
 
-app.get('/api/propagation', (_req, res) => {
-  res.json(propData || {});
-});
-
 let seManualThrottleAt = 0;
 
 app.post('/api/special-events/refresh', async (_req, res) => {
   const now = Date.now();
-  if (now - seManualThrottleAt < 60000) {
-    return res.status(429).json({ error: 'Wait at least 60 seconds between manual refreshes' });
+  if (now - seManualThrottleAt < SE_MANUAL_REFRESH_MIN_MS) {
+    return res.status(429).json({ error: `Wait at least ${SE_MANUAL_REFRESH_MIN_MS / 1000} seconds between manual refreshes` });
   }
-  seManualThrottleAt = now;
   let found = false;
   for (const [name, src] of sourceStates) {
     if (isSeSourceType(src.type)) { pollSeSource(name); found = true; }
   }
   if (!found) return res.status(400).json({ error: 'No active special events source — connect first' });
+  seManualThrottleAt = now;
   res.json({ status: 'refreshing' });
 });
 
@@ -2023,67 +2084,38 @@ app.post('/api/rbn/refresh-skimmers', (_req, res) => {
   res.json({ issued: count });
 });
 
-app.get('/api/debug/http', async (req, res) => {
-  const url = String(req.query.url || '').trim();
-  if (!url) return res.status(400).json({ error: 'url is required' });
-  try {
-    const body = await httpGet(url);
-    const text = stripHtml(body);
-    const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 8);
-    const sample = lines.slice(0, 30).map(line => ({
-      line,
-      parsed: tryParseSpot(line) ? true : false,
-    }));
-    res.json({ rawLength: body.length, rawSample: body.slice(0, 1000), candidateLines: lines.length, sample });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
 // --- Propagation data (HamQSL solar XML) ---
 
-function fetchPropXml() {
-  return new Promise((resolve, reject) => {
-    https.get('https://www.hamqsl.com/solarxml.php', { timeout: 10000 }, res => {
-      let raw = '';
-      res.on('data', d => { raw += d; });
-      res.on('end', () => resolve(raw));
-    }).on('error', reject).on('timeout', function() { this.destroy(new Error('timeout')); });
-  });
-}
-
 function parsePropXml(xml) {
-  function tag(name) {
-    const m = new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml);
-    return m ? m[1].trim() : null;
-  }
-  const ssn   = tag('sunspots');
-  const sfi   = tag('solarflux');
-  const aIdx  = tag('aindex');
-  const kIdx  = tag('kindex');
-  const xray  = tag('xray');
+  const sfi = xmlVal(xml, 'solarflux');
+  const ssn = xmlVal(xml, 'sunspots');
   if (!sfi && !ssn) return null;
+  // A missing value stays null so the dashboard shows it as unknown, never as zero
+  const num = (tag, parse) => {
+    const n = parse(xmlVal(xml, tag));
+    return Number.isFinite(n) ? n : null;
+  };
   return {
-    ssn:   ssn  !== null ? parseInt(ssn,  10) : null,
-    sfi:   sfi  !== null ? parseInt(sfi,  10) : null,
-    aIndex: aIdx !== null ? parseInt(aIdx, 10) : null,
-    kIndex: kIdx !== null ? parseFloat(kIdx)   : null,
-    xRay:  xray || null,
+    ssn:    num('sunspots',  v => parseInt(v, 10)),
+    sfi:    num('solarflux', v => parseInt(v, 10)),
+    aIndex: num('aindex',    v => parseInt(v, 10)),
+    kIndex: num('kindex',    parseFloat),
+    xRay:   xmlVal(xml, 'xray') || null,
     fetched: Date.now(),
   };
 }
 
 async function pollPropData() {
   try {
-    const xml = await fetchPropXml();
-    const parsed = parsePropXml(xml);
-    if (parsed) {
-      propData = parsed;
-      propLastFetch = parsed.fetched;
-      broadcast({ type: 'propagation', data: propData });
-    }
+    const parsed = parsePropXml(await httpGet(HAMQSL_SOLAR_URL));
+    if (!parsed) throw new Error('solar data page layout not recognized');
+    propData = parsed;
+    broadcast({ type: 'propagation', data: propData });
   } catch (e) {
-    console.error('[prop] fetch error:', e.message);
+    // The last good values stay on screen (they carry their own fetch time); say why they are not fresh
+    const why = e.message || e.code || 'site could not be reached';
+    console.error('[prop] fetch error:', why);
+    httpLog('Propagation', `Solar data not updated: ${why}`);
   }
 }
 
@@ -2148,8 +2180,6 @@ const DEFAULT_NETS_CONFIG = {
   netfinderEnabled: true,
   refreshNetloggerMinutes: 15,
   refreshNetfinderMinutes: 15,
-  upcomingWindowMinutes: 120,
-  minimumConfidence: 0.70,
 };
 
 let netsConfig = { ...DEFAULT_NETS_CONFIG };
@@ -2165,9 +2195,6 @@ const netSourceHealth = {
   netfinder: { status: 'DISABLED', lastRefresh: null, parsed: 0, accepted: 0, rejected: 0, error: null },
 };
 
-const NETS_CONFIG_STALE_NETLOGGER = 10 * 60 * 1000; // 10 min
-const NETS_CONFIG_STALE_NETFINDER = 2 * 60 * 60 * 1000; // 2 hr
-
 function loadNetsConfig() {
   try {
     if (fs.existsSync(NETS_CONFIG_FILE)) {
@@ -2180,18 +2207,10 @@ function loadNetsConfig() {
   }
 }
 
-function saveNetsConfig() {
-  try {
-    fs.writeFileSync(NETS_CONFIG_FILE, JSON.stringify({ settings: netsConfig, favorites: netsFavorites }, null, 2));
-  } catch (e) {
-    console.error('[nets] config save error:', e.message);
-  }
-}
-
-// Detect band from frequency (kHz)
-function freqToBandNets(khz) {
-  if (!khz) return '';
-  return freqToBand(String(khz)); // reuse existing freqToBand
+// Throws when the file cannot be written; the favorites in memory change only after it is saved
+function saveNetsConfig(favorites) {
+  writeFileAtomic(NETS_CONFIG_FILE, JSON.stringify({ settings: netsConfig, favorites }, null, 2));
+  netsFavorites = favorites;
 }
 
 // Detect mode from text
@@ -2257,7 +2276,7 @@ function parseNetLoggerHtml(html) {
             name,
             frequency:    freqText,
             frequencyKhz: freqKhz,
-            band:         freqKhz ? freqToBandNets(freqKhz) : (r.Band || r.band || ''),
+            band:         freqKhz ? freqToBand(freqKhz) : (r.Band || r.band || ''),
             mode:         mode || modeFromText(r.Band || ''),
             status:       'ACTIVE',
             startUtc:     r.StartTime || r.start_time || r.StartUTC || null,
@@ -2274,7 +2293,9 @@ function parseNetLoggerHtml(html) {
         if (nets.length) return nets;
       }
     }
-  } catch (_) {}
+  } catch (_) {
+    // Not the JSON form of the page: fall through to reading it as an HTML table below
+  }
 
   // HTML table scraping fallback
   const tableM = /<table[^>]*>([\s\S]*?)<\/table>/gi;
@@ -2333,7 +2354,7 @@ function parseNetLoggerHtml(html) {
         name:         name.trim(),
         frequency:    freqText,
         frequencyKhz: freqKhz,
-        band:         freqKhz ? freqToBandNets(freqKhz) : '',
+        band:         freqKhz ? freqToBand(freqKhz) : '',
         mode:         modeFromText(get('mode') || ''),
         status:       'ACTIVE',
         startUtc:     get('start', 'time', 'utc') || null,
@@ -2353,18 +2374,15 @@ function parseNetLoggerHtml(html) {
 }
 
 // --- NetFinder parser ---
-function parseNetFinderHtml(html, upcomingWindowMs) {
+function parseNetFinderHtml(html) {
   const nets = [];
   const now  = Date.now();
   const seen = new Set();
 
-  // NetFinder page sections: "Happening Now" and "Upcoming"
-  // Try to detect section headings and classify rows accordingly
-  const sectionRe = /<h[23][^>]*>([\s\S]*?)<\/h[23]>|<div[^>]*class="[^"]*section[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
   const tableRe   = /<table[^>]*>([\s\S]*?)<\/table>/gi;
   let tableMatch;
 
-  // Just parse all tables; classify by row content
+  // Parse every table; each row is classified by its start time
   while ((tableMatch = tableRe.exec(html)) !== null) {
     const tableHtml = tableMatch[1];
     const rowRe     = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
@@ -2411,16 +2429,13 @@ function parseNetFinderHtml(html, upcomingWindowMs) {
       let status = 'HAPPENING_NOW';
       let startMs = null;
       if (startStr) {
-        try {
-          const d = new Date(startStr.endsWith('Z') ? startStr : startStr + 'Z');
-          startMs = d.getTime();
-          if (!isNaN(startMs)) {
-            const diffMs = startMs - now;
-            if (diffMs > 5 * 60 * 1000) status = 'UPCOMING';
-            else if (diffMs > -60 * 60 * 1000) status = 'HAPPENING_NOW';
-            else status = 'SCHEDULED';
-          }
-        } catch (_) {}
+        startMs = parseUtcTimestamp(startStr).getTime();
+        if (!isNaN(startMs)) {     // an unreadable start time leaves the row as "happening now"
+          const diffMs = startMs - now;
+          if (diffMs > 5 * 60 * 1000) status = 'UPCOMING';
+          else if (diffMs > -HOUR_MS) status = 'HAPPENING_NOW';
+          else status = 'SCHEDULED';
+        }
       }
 
       nets.push({
@@ -2430,7 +2445,7 @@ function parseNetFinderHtml(html, upcomingWindowMs) {
         name:         name.trim(),
         frequency:    freqText,
         frequencyKhz: freqKhz,
-        band:         freqKhz ? freqToBandNets(freqKhz) : (get('band') || ''),
+        band:         freqKhz ? freqToBand(freqKhz) : (get('band') || ''),
         mode:         modeFromText(get('mode') || ''),
         status,
         startUtc:     startStr || null,
@@ -2503,7 +2518,7 @@ function mergeNets(nlNets, nfNets, favNets) {
         name:         fav.name,
         frequency:    fav.frequency || '',
         frequencyKhz: freqKhz,
-        band:         fav.band || (freqKhz ? freqToBandNets(freqKhz) : ''),
+        band:         fav.band || (freqKhz ? freqToBand(freqKhz) : ''),
         mode:         fav.mode || '',
         status:       'FAVORITE',
         startUtc:     null,
@@ -2523,88 +2538,76 @@ function mergeNets(nlNets, nfNets, favNets) {
   return result;
 }
 
-function broadcastNets() {
-  netsCombined = mergeNets(netloggerCache, netfinderCache, netsFavorites);
-  broadcast({ type: 'nets_refresh', data: {
+function netsPayload() {
+  return {
     nets: netsCombined,
     favorites: netsFavorites,
     sourceHealth: {
       netlogger: { ...netSourceHealth.netlogger },
       netfinder: { ...netSourceHealth.netfinder },
     },
-  }});
+  };
+}
+
+function broadcastNets() {
+  netsCombined = mergeNets(netloggerCache, netfinderCache, netsFavorites);
+  broadcast({ type: 'nets_refresh', data: netsPayload() });
+}
+
+// Record a failed refresh for one nets source and mark its cached nets as no longer confirmed
+function markNetSourceFailed(key, why) {
+  netSourceHealth[key].status = 'FAILED';
+  netSourceHealth[key].error  = why;
+  console.error(`[nets] ${key} refresh failed: ${why}`);
+}
+
+function markNetSourceOk(key, count) {
+  Object.assign(netSourceHealth[key], { parsed: count, accepted: count, rejected: 0, error: null,
+                                        status: 'OK', lastRefresh: Date.now() });
 }
 
 async function pollNetLogger() {
   if (!netsConfig.netloggerEnabled) return;
-  const urls = ['https://www.netlogger.org/', 'https://netlogger.org/'];
-  let html = null;
-  let lastErr = null;
-  for (const url of urls) {
-    try {
-      html = await httpGet(url);
-      break;
-    } catch (e) {
-      lastErr = e;
-      console.warn(`[nets] NetLogger fetch failed for ${url}: ${e.message}`);
+  try {
+    let html = null, lastErr = null;
+    for (const url of NETLOGGER_URLS) {
+      try { html = await httpGet(url); break; }
+      catch (e) { lastErr = e; console.warn(`[nets] NetLogger fetch failed for ${url}: ${e.message}`); }
     }
-  }
-  if (!html) {
-    netSourceHealth.netlogger.status = 'FAILED';
-    netSourceHealth.netlogger.error  = lastErr ? lastErr.message : 'All URLs failed';
-    console.error('[nets] NetLogger: all URLs failed');
-    if (netloggerCache.length) {
-      netloggerCache = netloggerCache.map(n => ({ ...n, status: 'STALE', confidence: 0.60 }));
-    }
-    broadcastNets();
-    return;
-  }
-  const nets = parseNetLoggerHtml(html);
-  netSourceHealth.netlogger.parsed   = nets.length;
-  netSourceHealth.netlogger.accepted = nets.length;
-  netSourceHealth.netlogger.rejected = 0;
-  netSourceHealth.netlogger.error    = null;
-  netSourceHealth.netlogger.status   = 'OK';
-  netSourceHealth.netlogger.lastRefresh = Date.now();
-  if (nets.length > 0) {
-    netloggerCache = nets;
-  } else {
-    console.log('[nets] NetLogger: 0 nets parsed (possibly no active nets)');
+    if (html === null) throw new Error(lastErr ? (lastErr.message || lastErr.code || 'site could not be reached') : 'site could not be reached');
+    const nets = parseNetLoggerHtml(html);
+    markNetSourceOk('netlogger', nets.length);
+    // An empty result keeps the previous list: the page gives no way to tell "no nets on the air"
+    // from "layout changed", and the health row shows the 0 so the user can judge.
+    if (nets.length > 0) netloggerCache = nets;
+  } catch (e) {
+    markNetSourceFailed('netlogger', e.message);
+    netloggerCache = netloggerCache.map(n => ({ ...n, status: 'STALE', confidence: 0.60 }));
   }
   broadcastNets();
 }
 
 async function pollNetFinder() {
   if (!netsConfig.netfinderEnabled) return;
-  const url = 'https://netfinder.radio/';
   try {
-    const html = await httpGet(url);
-    const upcomingWindow = (netsConfig.upcomingWindowMinutes || 120) * 60 * 1000;
-    const nets = parseNetFinderHtml(html, upcomingWindow);
-    netSourceHealth.netfinder.parsed   = nets.length;
-    netSourceHealth.netfinder.accepted = nets.length;
-    netSourceHealth.netfinder.rejected = 0;
-    netSourceHealth.netfinder.error    = null;
-    netSourceHealth.netfinder.status   = 'OK';
-    netSourceHealth.netfinder.lastRefresh = Date.now();
+    const nets = parseNetFinderHtml(await httpGet(NETFINDER_URL));
+    markNetSourceOk('netfinder', nets.length);
     netfinderCache = nets;
   } catch (e) {
-    netSourceHealth.netfinder.status = 'FAILED';
-    netSourceHealth.netfinder.error  = e.message;
-    console.error('[nets] NetFinder fetch error:', e.message);
-    if (netfinderCache.length) {
-      netfinderCache = netfinderCache.map(n => ({ ...n, status: 'STALE', confidence: Math.max(0.50, n.confidence - 0.10) }));
-    }
+    markNetSourceFailed('netfinder', e.message || e.code || 'site could not be reached');
+    netfinderCache = netfinderCache.map(n => ({ ...n, status: 'STALE', confidence: Math.max(0.50, n.confidence - 0.10) }));
   }
   broadcastNets();
 }
+
+const refreshMs = (minutes, fallbackMinutes) => (Number(minutes) > 0 ? Number(minutes) : fallbackMinutes) * 60 * 1000;
 
 function scheduleNetLoggerPoll() {
   clearTimeout(netloggerPollTimer);
   netloggerPollTimer = setTimeout(async () => {
     await pollNetLogger();
     scheduleNetLoggerPoll();
-  }, (netsConfig.refreshNetloggerMinutes || 2) * 60 * 1000);
+  }, refreshMs(netsConfig.refreshNetloggerMinutes, DEFAULT_NETS_CONFIG.refreshNetloggerMinutes));
 }
 
 function scheduleNetFinderPoll() {
@@ -2612,7 +2615,7 @@ function scheduleNetFinderPoll() {
   netfinderPollTimer = setTimeout(async () => {
     await pollNetFinder();
     scheduleNetFinderPoll();
-  }, (netsConfig.refreshNetfinderMinutes || 30) * 60 * 1000);
+  }, refreshMs(netsConfig.refreshNetfinderMinutes, DEFAULT_NETS_CONFIG.refreshNetfinderMinutes));
 }
 
 function startNetsPolling() {
@@ -2623,43 +2626,51 @@ function startNetsPolling() {
     pollNetLogger().then(() => scheduleNetLoggerPoll());
   }
   if (netsConfig.netfinderEnabled) {
-    // Delay NetFinder slightly to not hammer at startup
-    setTimeout(() => pollNetFinder().then(() => scheduleNetFinderPoll()), 5000);
+    // Stagger the second site so both are not fetched in the same instant at startup
+    setTimeout(() => pollNetFinder().then(() => scheduleNetFinderPoll()), NETFINDER_START_DELAY_MS);
   }
 }
 
-// REST endpoints for Active Nets
-app.get('/api/nets', (_req, res) => {
-  res.json({
-    nets: netsCombined,
-    favorites: netsFavorites,
-    sourceHealth: {
-      netlogger: { ...netSourceHealth.netlogger },
-      netfinder: { ...netSourceHealth.netfinder },
-    },
-  });
-});
-
-app.post('/api/nets/favorites', (req, res) => {
-  try {
-    const { favorites } = req.body || {};
-    if (!Array.isArray(favorites)) return res.status(400).json({ error: 'favorites must be an array' });
-    netsFavorites = favorites;
-    saveNetsConfig();
-    broadcastNets();
-    res.json({ status: 'ok', count: netsFavorites.length });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
+// A favorite as stored: known text fields only, trimmed and length-limited. null when it has no name.
+function cleanFavorite(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const fav = {};
+  for (const field of NET_FAVORITE_FIELDS) {
+    if (raw[field] !== undefined && raw[field] !== null) fav[field] = String(raw[field]).trim().slice(0, NET_FAVORITE_FIELD_MAX);
   }
+  return fav.name ? fav : null;
+}
+
+// REST endpoints for Active Nets
+app.post('/api/nets/favorites', (req, res) => {
+  const { favorites } = req.body || {};
+  if (!Array.isArray(favorites)) return res.status(400).json({ error: 'favorites must be an array' });
+  if (favorites.length > NET_FAVORITES_MAX) return res.status(400).json({ error: `Too many favorites (limit ${NET_FAVORITES_MAX})` });
+  const cleaned = favorites.map(cleanFavorite).filter(Boolean);
+  try {
+    saveNetsConfig(cleaned);
+  } catch (e) {
+    return res.status(500).json({ error: `Favorites were not saved: ${e.message}` });
+  }
+  broadcastNets();
+  res.json({ status: 'ok', count: netsFavorites.length });
 });
 
 app.post('/api/nets/refresh', (_req, res) => {
   if (!netsConfig.enabled) return res.status(400).json({ error: 'Active Nets disabled' });
-  Promise.all([
-    netsConfig.netloggerEnabled ? pollNetLogger() : Promise.resolve(),
-    netsConfig.netfinderEnabled ? pollNetFinder() : Promise.resolve(),
-  ]).catch(() => {});
+  // Both polls record their own failures in Source Health; this only catches the unexpected
+  Promise.all([pollNetLogger(), pollNetFinder()])
+    .catch(e => console.error('[nets] refresh error:', e.message));
   res.json({ status: 'refreshing' });
+});
+
+// Last resort for any request that fails outside a route's own handling (for example a body
+// that is not valid JSON). Answers in the same JSON shape as every other error and keeps
+// stack traces and file paths on the server.
+app.use((err, _req, res, _next) => {
+  const status = err.status >= 400 && err.status < 600 ? err.status : 500;
+  if (status >= 500) console.error('[http] request failed:', err.stack || err.message);
+  res.status(status).json({ error: status === 400 ? 'Request could not be read' : (err.expose ? err.message : 'Request failed') });
 });
 
 // --- Auto-shutdown when all browser tabs close ---
@@ -2694,38 +2705,20 @@ setInterval(() => {
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
+  // Without a listener a socket error would crash the server; the close event that follows cleans up
+  ws.on('error', (e) => console.error('[ws] client connection error:', e.message));
 
   everHadClient = true;
   cancelShutdown();
 
-  ws.send(JSON.stringify({ type: 'status', data: getCompositeStatus() }));
+  const send = (type, data) => ws.send(JSON.stringify({ type, data }));
+  send('status', getCompositeStatus());
 
-  // Send cached special events immediately so the tab is populated before a full poll completes
-  if (specialEvents.length || seSourceHealth.size) {
-    ws.send(JSON.stringify({ type: 'special_events_refresh', data: seStatePayload() }));
-  }
-
-  // Send the cached RBN skimmer directory so distance/region filters work immediately
-  if (rbnSkimmers.length) {
-    ws.send(JSON.stringify({ type: 'skimmer_list', data: rbnSkimmers }));
-  }
-
-  // Send cached propagation data if available
-  if (propData) {
-    ws.send(JSON.stringify({ type: 'propagation', data: propData }));
-  }
-
-  // Send cached nets data if available
-  if (netsCombined.length || netsFavorites.length) {
-    ws.send(JSON.stringify({ type: 'nets_refresh', data: {
-      nets: netsCombined,
-      favorites: netsFavorites,
-      sourceHealth: {
-        netlogger: { ...netSourceHealth.netlogger },
-        netfinder: { ...netSourceHealth.netfinder },
-      },
-    }}));
-  }
+  // Send cached data immediately so each tab is populated before its next poll completes
+  if (specialEvents.length || seSourceHealth.size)   send('special_events_refresh', seStatePayload());
+  if (rbnSkimmers.length)                            send('skimmer_list', rbnSkimmers);
+  if (propData)                                      send('propagation', propData);
+  if (netsCombined.length || netsFavorites.length)   send('nets_refresh', netsPayload());
 
   ws.on('close', () => {
     if (everHadClient && wss.clients.size === 0) scheduleShutdown();
@@ -2737,6 +2730,12 @@ loadDupeConfig();
 loadNetsConfig();
 startNetsPolling();
 
-server.listen(PORT, () => {
-  console.log(`DX Spots server running at http://localhost:${PORT}`);
+server.on('error', (e) => {
+  const why = e.code === 'EADDRINUSE' ? `port ${PORT} is already in use (is Spot On already running?)` : e.message;
+  console.error(`Spot On could not start: ${why}`);
+  process.exit(1);
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`Spot On server running at http://localhost:${PORT} (listening on ${HOST})`);
 });

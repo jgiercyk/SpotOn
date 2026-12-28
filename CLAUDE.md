@@ -36,6 +36,7 @@ When making changes:
 * Keep configuration simple and centralized.
 * Prefer clear, maintainable code over clever code.
 * Update this file when project assumptions change.
+* Follow the owner's standing engineering rules in `C:TradeAdvisoroilerplate.md` (read-only — never edit that file). How they apply here is summarized under "Engineering Rules As Applied Here".
 
 Claude should learn from the current implementation and avoid repeating earlier mistakes.
 
@@ -83,6 +84,32 @@ Local Backend (Node.js / Express)
 The backend is responsible for: opening telnet connections, polling HTTP/API sources, parsing each source format separately, normalizing and deduplicating spots, logging into telnet clusters, sending structured objects to the browser, performing optional QRZ XML lookups, querying HRD Logbook for dupe checks, and fetching solar propagation data (HamQSL XML, every 15 minutes).
 
 The frontend must never communicate directly with telnet servers or expose QRZ credentials.
+
+---
+
+# Engineering Rules As Applied Here
+
+Established by the boilerplate audit. Keep new code inside these lines.
+
+**Secrets and local files.** `.env` (QRZ login), `dupe-config.json`, `nets-config.json`, `.claude/` and `node_modules/` are gitignored and must stay untracked. Never commit them, never print their values.
+
+**Network exposure.** The server listens on `127.0.0.1` only. `SPOTON_HOST=0.0.0.0` opens it to the LAN (there is no login, so only do that on a trusted network); `SPOTON_PORT` changes the port (default 3000, the launcher reads the same variable).
+
+**One way to do each thing (server.js).**
+* `httpGet` is the only outbound HTTP function: 15 s timeout, 5 redirects, 10 MB cap, http/https only.
+* `writeFileAtomic` is the only way config files are written (temp file + rename). Save functions throw on failure and change in-memory settings only after the file is on disk; routes answer 500 with the reason — never `ok` for a save that did not happen.
+* `makeBoundedCache` for every lookup cache (QRZ, POTA park, SOTA summit): 500 entries, 12 h.
+* `sanitizeSource` validates every source the browser sends (name, type, host/port or http(s) URL, poll interval clamped to 30 s – 24 h) and passes on only the fields the server uses. `startSource` starts any type; `stopSource` releases any type's timers/socket.
+* Polled sources (DX Summit, POTA, SOTA, all Special Events types) share one lifecycle: `pollerFor` → `runPollLoop` → `startPolledSource`. Telnet sources (DX cluster, RBN) share `openTelnetSocket`. A stopped or restarted source can never act on its replacement (`isCurrentSource`).
+* Tunable numbers and service URLs are named constants at the top of server.js — no new inline timeouts or URLs.
+
+**Honest state.** A feed that answers but yields no readable spots is an error, not "connected, 0 spots". When the browser loses the server the status badge says so. Skipped sources are reported in the Console tab.
+
+**Errors.** No empty `catch`. Either handle it, show it to the user (alert / message line / Console tab), or log it with a comment saying why continuing is safe. Client code uses `postJson`, which throws with the server's explanation when a request is refused.
+
+**Browser.** Text from feeds goes through `esc()`; links from scraped data go through `safeUrl()` (http/https only). Live tables redraw through `scheduleRender` (at most once per 200 ms) and keep at most 5000 rows each (`MAX_SPOT_ROWS`, `MAX_RBN_ROWS`). No built-in callsign: first run asks for it in Configure.
+
+**Launcher.** `start-dxspots.vbs` runs from its own folder and stops only the Node process listening on the Spot On port — never `taskkill /IM node.exe`.
 
 ---
 
@@ -177,7 +204,7 @@ RBN is disabled by default (high volume) and does not auto-start on Connect. Ope
 
 # Connection Behavior
 
-On Connect: start each enabled non-RBN source. Telnet DX Clusters log in and issue `sh/dx 100`. DX Summit, POTA, SOTA poll at configured intervals. RBN started manually from its tab. All sources deduplicate general spots; POTA/SOTA/RBN are not deduplicated against cluster data.
+On Connect: start each enabled non-RBN source. Telnet DX Clusters log in and issue `sh/dx 100`. DX Summit, POTA, SOTA poll at configured intervals. RBN started manually from its tab; pressing Connect leaves a running RBN feed alone (Disconnect stops everything). A source the server rejects (bad host, bad URL) is skipped and named in the Console tab. All sources deduplicate general spots; POTA/SOTA/RBN are not deduplicated against cluster data.
 
 Connection status colors: Gray=Disconnected, Yellow=Connecting, Green=Connected, Orange=Partial, Red=Error.
 
@@ -313,7 +340,7 @@ Configure has a **Get from QRZ** button next to Home Grid. A QRZ lookup never ov
 
 # QRZ XML Lookup
 
-Optional. Triggered by user action only — never automatic. Credentials stored as backend environment variables (`QRZ_USERNAME`, `QRZ_PASSWORD`, `QRZ_ENABLED`). Never exposed to browser.
+Optional. Triggered by user action only — never automatic. Credentials stored as backend environment variables (`QRZ_USERNAME`, `QRZ_PASSWORD`, `QRZ_ENABLED`) in the gitignored `.env` file. Never exposed to browser, never committed.
 
 Popup shows: Callsign, Name, City, State, Country, Grid, County, CQ Zone, ITU Zone, QRZ URL.
 
@@ -379,7 +406,7 @@ Persistent floating panel, draggable, always-on-top. Opened by clicking a callsi
 
 ## Safety
 
-Read-only. Never modify the HRD database. Handle missing file and locked database gracefully.
+Read-only. Never modify the HRD database. Handle missing file and locked database gracefully. The log path must be a plain `.mdb`/`.accdb` path (`isSafeMdbPath` — it is placed in a connection string); the default is the current Windows user's HRD folder. The query runs through `execFile` (no command shell) from a randomly named temp script.
 
 ---
 
@@ -469,7 +496,7 @@ One table (`summary="DX Calendar"`), one `<tr>` per callsign, six unclosed `<td>
 
 ## Source Runner
 
-All SE source types share one runner: `SE_FETCHERS` maps source type → fetcher (`special-events-html` ARRL, `425dx-se`, `va3rj-se`). Each fetcher resolves to `{ events, parsed, rejectReasons }`. `pollSeSource` / `scheduleSeSourcePoll` / `startSeSource` handle polling, health, caching and broadcast for every type. To add a source: write a fetcher, add it to `SE_FETCHERS`, add the type to the client's source-type list and `DEFAULT_SOURCES` (bump `SOURCES_VER`).
+All SE source types share one runner: `SE_FETCHERS` maps source type → fetcher (`special-events-html` ARRL, `425dx-se`, `va3rj-se`). Each fetcher resolves to `{ events, parsed, rejectReasons }`. `pollSeSource` handles one poll (health, caching, broadcast) for every type; scheduling and start/stop come from the shared polled-source runner (`startPolledSource` / `runPollLoop`) used by all HTTP sources. To add a source: write a fetcher, add it to `SE_FETCHERS`, add the type to the client's source-type list and `DEFAULT_SOURCES` (bump `SOURCES_VER`).
 
 ## Normalized Event Object
 
@@ -773,6 +800,8 @@ Tab ID: `nets`. Label: `Active Nets`. Participates in custom tab ordering.
 ## Next Milestone
 
 Items not yet implemented:
+
+* **SOTA spots feed is withdrawn.** `https://api2.sota.org.uk/api/spots/50/all` now returns a single "This API endpoint is deprecated" placeholder (seen 2026-12-27), so the SOTA source reports an error. Replacement needs the owner's go-ahead: read `https://api-db2.sota.org.uk/docs` and its terms of service first.
 
 * 1x1 callsign DB validation adapter (non-fatal if impractical).
 * HRD worked status integrated into Special Events tab.

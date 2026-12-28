@@ -1389,12 +1389,12 @@
     <h2>Configure</h2>
     <div class="field">
       <label>Login Callsign</label>
-      <input type="text" id="cfgCallsign" placeholder="N2SUB" style="text-transform:uppercase">
+      <input type="text" id="cfgCallsign" placeholder="Your callsign" style="text-transform:uppercase">
     </div>
     <h3>Home Station</h3>
     <div class="field">
       <label>Home Callsign</label>
-      <input type="text" id="cfgHomeCall" placeholder="N2SUB" style="text-transform:uppercase">
+      <input type="text" id="cfgHomeCall" placeholder="Your callsign" style="text-transform:uppercase">
     </div>
     <div class="field">
       <label>Home Grid</label>
@@ -1531,8 +1531,12 @@
   const RBN_MAX_AGE_MS  = 1 * 60 * 60 * 1000;
   const WS_RECONNECT_DELAY = 3000;
   const MAX_CONSOLE_LINES  = 1000;
+  // Newest rows kept per live table. Age limits alone do not bound a busy feed (RBN can
+  // deliver several spots a second), and every row kept is a row redrawn.
+  const MAX_SPOT_ROWS      = 5000;
+  const MAX_RBN_ROWS       = 5000;
+  const RENDER_COALESCE_MS = 200;   // a table is redrawn at most once per interval
 
-  const FD_BANDS = ['160m','80m','40m','20m','15m','10m','6m'];
   const FD_AWARD_MODES = ['Voice','Digital','CW'];
 
   // All 85 official ARRL W/VE sections sorted alphabetically by code
@@ -2127,7 +2131,9 @@
       const valid   = saved.filter(id => TAB_DEFS[id]);
       const missing = DEFAULT_TAB_ORDER.filter(id => !valid.includes(id));
       tabOrder = [...valid, ...missing];
-    } catch (_) {}
+    } catch (e) {
+      console.warn('Saved tab order could not be read; using the default order:', e.message);
+    }
   }
 
   function saveTabOrder() {
@@ -2199,7 +2205,7 @@
     }
   }
   function saveSources(sources) { localStorage.setItem(KEY_SOURCES, JSON.stringify(sources)); }
-  function loadCallsign()       { return localStorage.getItem(KEY_CALLSIGN) || 'n2sub'; }
+  function loadCallsign()       { return localStorage.getItem(KEY_CALLSIGN) || ''; }
   function saveCallsign(cs)     { localStorage.setItem(KEY_CALLSIGN, cs); }
   function loadHomeStation()    { return { call: localStorage.getItem(KEY_HOME_CALL)||'', grid: localStorage.getItem(KEY_HOME_GRID)||'' }; }
   function saveHomeStation(c,g) { localStorage.setItem(KEY_HOME_CALL, c); localStorage.setItem(KEY_HOME_GRID, g); }
@@ -2423,7 +2429,8 @@
     ws = new WebSocket(`ws://${location.host}`);
     ws.onmessage = (evt) => {
       let msg;
-      try { msg = JSON.parse(evt.data); } catch (_) { return; }
+      try { msg = JSON.parse(evt.data); }
+      catch (e) { console.warn('Ignored a server message that was not valid JSON:', e.message); return; }
       if      (msg.type === 'spot')         { addSpot(msg.data); }
       else if (msg.type === 'spot_update')  { updateSpotSources(msg.data.id, msg.data.sources); }
       else if (msg.type === 'pota_refresh') { potaSpots = msg.data || []; if (currentTab === 'pota') renderPotaTable(); else document.getElementById('potaSpotCount').textContent = `${potaSpots.length} spots`; }
@@ -2439,11 +2446,49 @@
       else if (msg.type === 'console')      { appendConsoleLine(msg.data.line, msg.data.parsed, msg.data.source, msg.data.http); }
       else if (msg.type === 'error')        { appendConsoleLine('ERROR: ' + msg.data.message, false, '', false); }
     };
-    ws.onclose = () => { seLoadingSources.clear(); wsReconnectTimer = setTimeout(openWebSocket, WS_RECONNECT_DELAY); };
-    ws.onerror = () => {};
+    ws.onclose = () => {
+      seLoadingSources.clear();
+      // The server is gone, so nothing on screen is live any more: say so until it answers again
+      // (its first message after reconnecting is the real status).
+      updateStatus('error', null);
+      document.getElementById('statusBadge').textContent = 'Server not reachable — retrying…';
+      wsReconnectTimer = setTimeout(openWebSocket, WS_RECONNECT_DELAY);
+    };
+    ws.onerror = () => { /* a close event always follows an error; onclose above handles it */ };
   }
 
   // --- Shared helpers ---
+
+  // Links built from scraped pages: only ordinary web addresses may become clickable
+  // (a "javascript:" address in a calendar entry must never run in this page).
+  function safeUrl(u) {
+    const url = String(u || '').trim();
+    return /^https?:\/\//i.test(url) ? url : '';
+  }
+
+  // POST JSON and return the parsed answer. Throws with the server's own explanation when the
+  // request is refused, so callers can show the user what went wrong instead of assuming success.
+  async function postJson(url, body) {
+    const r = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    let data = {};
+    try { data = await r.json(); } catch (_) { /* no JSON body: the status code below tells the story */ }
+    if (!r.ok) throw new Error(data.error || `Server answered ${r.status}`);
+    return data;
+  }
+
+  // Spots arrive in bursts (cluster history, RBN). Redrawing a whole table for every spot
+  // stalled the page, so redraws are coalesced: one per table per RENDER_COALESCE_MS.
+  const pendingRenders = new Map();
+  function scheduleRender(renderFn) {
+    if (pendingRenders.has(renderFn)) return;
+    pendingRenders.set(renderFn, setTimeout(() => {
+      pendingRenders.delete(renderFn);
+      renderFn();
+    }, RENDER_COALESCE_MS));
+  }
 
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -2485,8 +2530,8 @@
     if (!spot.freq || !spot.call) return;
     spot._clientAt = Date.now();
     spots.unshift(spot);
-    updateSourceFilter();
-    renderTable();
+    if (spots.length > MAX_SPOT_ROWS) spots.length = MAX_SPOT_ROWS;
+    scheduleRender(refreshSpotsView);
     checkForColonySpot(spot);
     checkForFdSpot(spot);
   }
@@ -2494,6 +2539,9 @@
     const spot = spots.find(s => s.id === id);
     if (!spot) return;
     spot.sources = sources;
+    scheduleRender(refreshSpotsView);
+  }
+  function refreshSpotsView() {
     updateSourceFilter();
     renderTable();
   }
@@ -2784,6 +2832,7 @@
   function addRbnSpot(spot) {
     spot._clientAt = Date.now();
     rbnSpots.unshift(spot);
+    if (rbnSpots.length > MAX_RBN_ROWS) rbnSpots.length = MAX_RBN_ROWS;
     // Augment skimmer registry from live spot data
     const call = (spot.skimmerCall || '').toUpperCase();
     if (call && spot.skimmerGrid && !knownSkimmers.has(call)) {
@@ -2792,7 +2841,7 @@
       knownSkimmers.set(call, { grid: spot.skimmerGrid, lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, country: '', region });
       updateIndividualSkimmerSelect();
     }
-    if (currentTab === 'rbn') renderRbnTable();
+    if (currentTab === 'rbn') scheduleRender(renderRbnTable);
     else document.getElementById('rbnSpotCount').textContent = `${rbnSpots.length} spots`;
   }
 
@@ -2992,7 +3041,8 @@
     renderTable(); renderPotaTable(); renderSotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable(); renderSeTable();
   }
   async function initQrzStatus() {
-    try { const r = await fetch('/api/qrz/status'); const { enabled, configured } = await r.json(); updateQrzState(enabled, configured); } catch (_) {}
+    try { const r = await fetch('/api/qrz/status'); const { enabled, configured } = await r.json(); updateQrzState(enabled, configured); }
+    catch (e) { console.warn('QRZ status not available yet (lookups stay off until it is):', e.message); }
   }
 
   // --- Home Grid Square ---
@@ -3148,7 +3198,9 @@
       if (dupeEnabled !== prev) {
         renderTable(); renderPotaTable(); renderSotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable();
       }
-    } catch (_) {}
+    } catch (e) {
+      console.warn('Dupe-check settings not available yet (dupe check stays off until they are):', e.message);
+    }
   }
 
   function closeDupePanel() { document.getElementById('dupePanel').classList.add('hidden'); }
@@ -3335,19 +3387,15 @@
         const callsign = loadCallsign();
         if (!callsign) { alert('No callsign configured. Click Configure first.'); return; }
         btn.disabled = true;
-        if (action === 'stop') {
-          await fetch('/api/source/stop', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name }),
-          }).catch(() => {});
-        } else {
-          const src = loadSources().find(s => s.name === name);
-          if (src) {
-            await fetch('/api/source/start', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ source: src, callsign }),
-            }).catch(() => {});
+        try {
+          if (action === 'stop') {
+            await postJson('/api/source/stop', { name });
+          } else {
+            const src = loadSources().find(s => s.name === name);
+            if (src) await postJson('/api/source/start', { source: src, callsign });
           }
+        } catch (e) {
+          alert(`Could not ${action} ${name}: ${e.message}`);
         }
         // Status broadcast from server will re-render; re-enable after short delay as fallback
         setTimeout(() => renderRbnControls(), 500);
@@ -3613,7 +3661,9 @@
         }
       }
       if (changed) saveFdWorked(w);
-    } catch (_) {}
+    } catch (e) {
+      console.warn('Field Day worked list could not be tidied:', e.message);
+    }
   }
   migrateFdWorked();
 
@@ -3996,8 +4046,9 @@
           ? `<span class="se-src-extra" title="Also listed by: ${esc(srcNames.slice(1).join(', '))}">+${srcNames.length - 1}</span>` : '');
         const freqStr = (ev.frequencies || []).join(' ') + (ev.bands && ev.bands.length ? ` (${ev.bands.join(', ')})` : '');
         const qslStr  = [ev.qslInfo, ev.certificateInfo].filter(Boolean).join(' + ') || '';
-        const webLink = ev.website
-          ? `<a href="${esc(ev.website)}" target="_blank" rel="noopener" style="color:#7eb8f7;font-size:10px" title="${esc(ev.website)}">link</a>`
+        const site = safeUrl(ev.website);
+        const webLink = site
+          ? `<a href="${esc(site)}" target="_blank" rel="noopener" style="color:#7eb8f7;font-size:10px" title="${esc(site)}">link</a>`
           : '';
         tr.innerHTML = `
           <td>${statusHtml}</td>
@@ -4124,8 +4175,9 @@
     const loc  = ev.locationText || [ev.city, ev.state].filter(Boolean).join(', ') || '';
     const freq = (ev.frequencies || []).join(', ') + (ev.bands && ev.bands.length ? ` (${ev.bands.join(', ')})` : '');
     const qsl  = [ev.qslInfo, ev.certificateInfo].filter(Boolean).join(' / ') || '';
-    const web  = ev.website
-      ? `<a href="${esc(ev.website)}" target="_blank" rel="noopener">${esc(ev.website)}</a>` : '';
+    const site = safeUrl(ev.website);
+    const web  = site
+      ? `<a href="${esc(site)}" target="_blank" rel="noopener">${esc(site)}</a>` : esc(ev.website || '');
     const row = (lbl, val) => val ? `<div class="sep-row"><span class="sep-lbl">${lbl}</span><span class="sep-val">${val}</span></div>` : '';
 
     sePopup.innerHTML =
@@ -4195,7 +4247,10 @@
       if (!r.ok) return;
       const data = await r.json();
       if ((data.events && data.events.length) || (data.health && data.health.length)) handleSeRefresh(data);
-    } catch (_) {}
+    } catch (e) {
+      // Not fatal: the same data arrives over the live connection as soon as it opens
+      console.warn('Initial special events load failed:', e.message);
+    }
   }
 
   // --- Active Nets Tab ---
@@ -4229,8 +4284,8 @@
     if (net.openedBy) {
       btns.push(`<button class="net-action-btn qrz-link" data-qrz="${esc(net.openedBy)}">${esc(net.openedBy)}</button>`);
     }
-    if (net.sourceUrl) {
-      btns.push(`<a class="net-action-btn" href="${esc(net.sourceUrl)}" target="_blank" rel="noopener">Site</a>`);
+    if (safeUrl(net.sourceUrl)) {
+      btns.push(`<a class="net-action-btn" href="${esc(safeUrl(net.sourceUrl))}" target="_blank" rel="noopener">Site</a>`);
     }
     return btns.join(' ');
   }
@@ -4408,7 +4463,7 @@
          <button class="net-action-btn" data-action="search" data-netid="${esc(net.netId)}" data-freq="${esc(net.frequency)}" data-name="${esc(net.name)}">Search Spots</button>
          ${net.frequencyKhz ? `<button class="net-action-btn" data-action="copyfreq" data-freq="${esc(net.frequency)}">Copy Freq</button>` : ''}
          <button class="net-action-btn" data-action="favtoggle" data-netid="${esc(net.netId)}">${favLabel}</button>
-         ${net.sourceUrl ? `<a class="net-action-btn" href="${esc(net.sourceUrl)}" target="_blank" rel="noopener">Open Website</a>` : ''}
+         ${safeUrl(net.sourceUrl) ? `<a class="net-action-btn" href="${esc(safeUrl(net.sourceUrl))}" target="_blank" rel="noopener">Open Website</a>` : ''}
        </div>`;
 
     netPopup.style.display = 'block';
@@ -4430,7 +4485,7 @@
     if (btn.dataset.action === 'search') {
       searchNetSpots(btn.dataset.freq || '', btn.dataset.name || '');
     } else if (btn.dataset.action === 'copyfreq') {
-      navigator.clipboard.writeText(btn.dataset.freq || '').catch(() => {});
+      navigator.clipboard.writeText(btn.dataset.freq || '').catch(e => alert('Could not copy the frequency: ' + e.message));
     } else if (btn.dataset.action === 'favtoggle') {
       toggleNetFavorite(btn.dataset.netid);
       netPopup.style.display = 'none';
@@ -4476,13 +4531,9 @@
 
   async function saveFavorites(favs) {
     try {
-      const r = await fetch('/api/nets/favorites', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ favorites: favs }),
-      });
-      if (r.ok) { /* server will broadcast nets_refresh */ }
+      await postJson('/api/nets/favorites', { favorites: favs });   // the server then broadcasts nets_refresh
     } catch (e) {
-      console.error('saveFavorites:', e);
+      alert('Favorites were not saved: ' + e.message);
     }
   }
 
@@ -4535,7 +4586,7 @@
       if (btn.dataset.action === 'search') {
         searchNetSpots(btn.dataset.freq || '', btn.dataset.name || '');
       } else if (btn.dataset.action === 'copyfreq') {
-        navigator.clipboard.writeText(btn.dataset.freq || '').catch(() => {});
+        navigator.clipboard.writeText(btn.dataset.freq || '').catch(e => alert('Could not copy the frequency: ' + e.message));
       } else if (btn.dataset.action === 'favtoggle') {
         toggleNetFavorite(btn.dataset.netid);
         netPopup.style.display = 'none';
@@ -4591,7 +4642,7 @@
     if (currentTab === 'nets') renderNetsTab();
   });
   document.getElementById('netsBtnRefresh').addEventListener('click', () => {
-    fetch('/api/nets/refresh', { method: 'POST' }).catch(() => {});
+    postJson('/api/nets/refresh').catch(e => alert('Nets refresh failed: ' + e.message));
   });
 
   // Header sort for Special Events table
@@ -4729,7 +4780,10 @@
       document.getElementById('cfgQrzEnabled').checked = enabled;
       document.getElementById('qrzMsg').textContent = configured
         ? 'Credentials stored. Leave password blank to keep current.' : 'No credentials stored yet.';
-    }).catch(() => {});
+    }).catch(e => {
+      document.getElementById('qrzMsg').textContent = 'Could not read QRZ settings from the server: ' + e.message;
+      document.getElementById('qrzMsg').style.color = '#ff6666';
+    });
     fetch('/api/dupe-config').then(r => r.json()).then(d => {
       document.getElementById('cfgDupeEnabled').checked = Boolean(d.enabled);
       document.getElementById('cfgDupePath').value = d.mdbPath || '';
@@ -4738,7 +4792,10 @@
       document.getElementById('cfgDupeCustomUnit').value = d.customUnit || 'days';
       document.getElementById('cfgDupeCustomRow').style.display = d.windowType === 'custom' ? 'flex' : 'none';
       document.getElementById('dupeMsg').textContent = '';
-    }).catch(() => {});
+    }).catch(e => {
+      document.getElementById('dupeMsg').textContent = 'Could not read dupe-check settings from the server: ' + e.message;
+      document.getElementById('dupeMsg').style.color = '#ff6666';
+    });
     renderSourceList(); closeSourceEditPanel();
     document.getElementById('modalOverlay').classList.remove('hidden');
   }
@@ -4844,7 +4901,8 @@
     const btn = e.currentTarget;
     btn.disabled = true;
     btn.textContent = 'Refreshing…';
-    try { await fetch('/api/rbn/refresh-skimmers', { method: 'POST' }); } catch (_) {}
+    try { await postJson('/api/rbn/refresh-skimmers'); }
+    catch (e) { btn.textContent = 'Refresh failed'; btn.title = e.message; }
     setTimeout(() => { btn.disabled = false; btn.textContent = 'Refresh Skimmers'; }, 3000);
   });
   document.getElementById('rbnBtnSkimmerDb').addEventListener('click', () => {
@@ -5070,15 +5128,13 @@
   document.getElementById('dupeToggle').addEventListener('change', async function() {
     const enabled = this.checked;
     try {
-      await fetch('/api/dupe-config', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled }),
-      });
+      await postJson('/api/dupe-config', { enabled });
       dupeEnabled = enabled;
       syncDupeToggle(enabled);
       renderTable(); renderPotaTable(); renderSotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable();
-    } catch (_) {
-      this.checked = !enabled; // revert on failure
+    } catch (e) {
+      this.checked = !enabled; // the server did not save it: put the switch back and say why
+      alert('Dupe check setting was not saved: ' + e.message);
     }
   });
 

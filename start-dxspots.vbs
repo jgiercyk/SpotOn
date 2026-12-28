@@ -1,17 +1,31 @@
+' Spot On launcher: starts the server with no console window, then opens the dashboard.
+' Works from wherever this folder lives; nothing here is tied to one user or path.
+Option Explicit
+
+Const DEFAULT_PORT     = "3000"   ' same default as server.js; set SPOTON_PORT to change both
+Const PORT_FREE_WAIT_MS = 750     ' time for the old server's port to be released
+Const SERVER_START_MS   = 1500    ' time for the new server to begin listening
+
+Dim shell, fso, port, stopOldServer
 Set shell = CreateObject("WScript.Shell")
-shell.CurrentDirectory = "C:\Users\jim\claudedxspots"
+Set fso   = CreateObject("Scripting.FileSystemObject")
+shell.CurrentDirectory = fso.GetParentFolderName(WScript.ScriptFullName)
 
-' Kill any existing node process on port 3000 before starting fresh
-shell.Run "cmd /c taskkill /F /IM node.exe >nul 2>&1", 0, True
+port = shell.ExpandEnvironmentStrings("%SPOTON_PORT%")
+If port = "%SPOTON_PORT%" Or Not IsNumeric(port) Then port = DEFAULT_PORT
 
-' Brief pause for port to free up
-WScript.Sleep 750
+' Stop a Spot On server left running from last time. Only the Node process that is listening
+' on our port is stopped - other Node programs on this PC are left alone.
+stopOldServer = "powershell -NoProfile -NonInteractive -Command " & _
+  """Get-NetTCPConnection -LocalPort " & port & " -State Listen -ErrorAction SilentlyContinue | " & _
+  "ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue } | " & _
+  "Where-Object { $_.ProcessName -eq 'node' } | Stop-Process -Force"""
+shell.Run stopOldServer, 0, True
+WScript.Sleep PORT_FREE_WAIT_MS
 
 ' Start the server (hidden window)
 shell.Run "node server.js", 0, False
+WScript.Sleep SERVER_START_MS
 
-' Wait for server to be ready
-WScript.Sleep 1500
-
-' Open the browser
-shell.Run "http://localhost:3000", 1, False
+' Open the dashboard in the default browser
+shell.Run "http://localhost:" & port, 1, False
