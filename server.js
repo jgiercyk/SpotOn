@@ -2801,13 +2801,16 @@ function modeFromText(text) {
   return '';
 }
 
+const NET_FREQ_MHZ_BELOW = 1000;
+
 function parseFreqKhz(text) {
   if (!text) return null;
   const s = String(text).replace(/[, ]/g, '').trim();
   const n = parseFloat(s);
   if (isNaN(n) || n <= 0) return null;
-  // Convert MHz to kHz if < 100 (all ham freqs in MHz are < 500)
-  if (n < 100) return Math.round(n * 1000 * 10) / 10;
+  // Net listings mix MHz (3.961, 443.325) and kHz (3930). No net runs below
+  // 1000 kHz, so a number under NET_FREQ_MHZ_BELOW is MHz.
+  if (n < NET_FREQ_MHZ_BELOW) return Math.round(n * 1000 * 10) / 10;
   return n; // already kHz
 }
 
