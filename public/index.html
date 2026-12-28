@@ -2538,6 +2538,22 @@
     return /^https?:\/\//i.test(url) ? url : '';
   }
 
+  // Text from a feed, made safe for the page, with any web address in it turned into a link
+  // that opens in a new browser tab. "www.example.org" counts; trailing punctuation does not.
+  const LINK_IN_TEXT_RE = /\b(?:https?:\/\/|www\.)[^\s<>"']+/gi;
+  function linkify(text) {
+    const s = String(text || '');
+    let out = '', last = 0;
+    for (const m of s.matchAll(LINK_IN_TEXT_RE)) {
+      const shown = m[0].replace(/[.,;:!?)\]]+$/, '');
+      const url = safeUrl(/^www\./i.test(shown) ? 'http://' + shown : shown);
+      out += esc(s.slice(last, m.index));
+      out += url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(shown)}</a>` : esc(shown);
+      last = m.index + shown.length;
+    }
+    return out + esc(s.slice(last));
+  }
+
   // POST JSON and return the parsed answer. Throws with the server's own explanation when the
   // request is refused, so callers can show the user what went wrong instead of assuming success.
   async function postJson(url, body) {
@@ -3896,7 +3912,7 @@
   function seDateText(display, iso) {
     if (!display) return '';
     const year = iso ? iso.slice(0, 4) : '';
-    return year && year !== String(new Date().getUTCFullYear()) ? `${display}, ${year}` : display;
+    return year ? `${display}, ${year}` : display;   // always show the year: "Jan 19" alone reads as next January
   }
 
   function seSourceNames(ev) {
@@ -4146,9 +4162,7 @@
     const loc  = ev.locationText || [ev.city, ev.state].filter(Boolean).join(', ') || '';
     const freq = (ev.frequencies || []).join(', ') + (ev.bands && ev.bands.length ? ` (${ev.bands.join(', ')})` : '');
     const qsl  = [ev.qslInfo, ev.certificateInfo].filter(Boolean).join(' / ') || '';
-    const site = safeUrl(ev.website);
-    const web  = site
-      ? `<a href="${esc(site)}" target="_blank" rel="noopener">${esc(site)}</a>` : esc(ev.website || '');
+    const web  = linkify(ev.website);
     const row = (lbl, val) => val ? `<div class="sep-row"><span class="sep-lbl">${lbl}</span><span class="sep-val">${val}</span></div>` : '';
 
     sePopup.innerHTML =
@@ -4159,17 +4173,17 @@
          </div>
          <span class="sep-close" id="btnSePopupClose">&#x2715;</span>
        </div>
-       <div class="sep-title">${esc(ev.title)}</div>
+       <div class="sep-title">${linkify(ev.title)}</div>
        ${row('Dates', esc([seDateText(ev.startDate, ev.startIso), seDateText(ev.endDate, ev.endIso)].filter(Boolean).join(' – ')) + (ev.dateWarning ? ` <span class="se-date-approx">(${esc(ev.dateWarning)})</span>` : ''))}
        ${row('Time', [ev.startTimeUtc, ev.endTimeUtc].filter(Boolean).join(' – '))}
-       ${row('Location', esc(loc))}
+       ${row('Location', linkify(loc))}
        ${row('Entity', ev.entity && ev.entity !== loc ? esc(ev.entity) : '')}
        ${row('Freq/Band', esc(freq))}
-       ${row('QSL/Cert', esc(qsl))}
+       ${row('QSL/Cert', linkify(qsl))}
        ${row('Website', web)}
        ${row('Source', esc(seSourceNames(ev).join(', ')))}
-       ${ev.description ? `<div class="sep-desc">${esc(ev.description)}</div>` : ''}
-       ${(ev.supplemental || []).map(x => `<div class="sep-supp"><b>${esc(x.source)}:</b> ${esc(x.text)}</div>`).join('')}`;
+       ${ev.description ? `<div class="sep-desc">${linkify(ev.description)}</div>` : ''}
+       ${(ev.supplemental || []).map(x => `<div class="sep-supp"><b>${esc(x.source)}:</b> ${linkify(x.text)}</div>`).join('')}`;
 
     sePopup.style.display = 'block';
 

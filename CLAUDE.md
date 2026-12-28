@@ -109,7 +109,7 @@ Established by the boilerplate audit. Keep new code inside these lines.
 
 **Errors.** No empty `catch`. Either handle it, show it to the user (alert / message line / Console tab), or log it with a comment saying why continuing is safe. Client code uses `postJson`, which throws with the server's explanation when a request is refused.
 
-**Browser.** Text from feeds goes through `esc()`; links from scraped data go through `safeUrl()` (http/https only). Live tables redraw through `scheduleRender` (at most once per 200 ms) and keep at most 5000 rows each (`MAX_SPOT_ROWS`, `MAX_RBN_ROWS`). No built-in callsign: first run asks for it in Configure.
+**Browser.** Text from feeds goes through `esc()`; links from scraped data go through `safeUrl()` (http/https only). Free text that may contain web addresses (Special Events popup: title, location, QSL, website, description, supplemental notes) goes through `linkify()`, which escapes the text and makes `http(s)://` and `www.` addresses clickable in a new tab. Live tables redraw through `scheduleRender` (at most once per 200 ms) and keep at most 5000 rows each (`MAX_SPOT_ROWS`, `MAX_RBN_ROWS`). No built-in callsign: first run asks for it in Configure.
 
 **Launcher.** `start-dxspots.vbs` runs from its own folder and stops only the Node process listening on the Spot On port — never `taskkill /IM node.exe`.
 
@@ -633,7 +633,7 @@ Filters: Status (Active+Upcoming default; Active Only, Upcoming Only, Expired On
 
 Default sort: status group first (active < upcoming), then by `sortStartUtc` ascending (date order within group).
 
-Dates show the year when it is not the current year ("Jan 10, 2027").
+Dates always show their year ("Jan 19, 2026", "Jan 10, 2027") — a bare "Jan 19" on a year-long event reads as a future date. The year comes from the backend (`startIso` / `endIso`); it is only missing when the date itself is unknown.
 Missing start dates display as **Unknown** (italic, muted). Missing end dates display as **Unknown**.  
 Partial/Unknown date quality shown as a small badge on the Start cell.  
 Source column is sortable; an event listed by several sources shows the winning source plus "+1" (tooltip names the others).
