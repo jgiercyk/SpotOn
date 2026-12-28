@@ -63,12 +63,31 @@ const NETFINDER_URL     = 'https://netfinder.radio/';
 const LOOKUP_CACHE_MAX_ENTRIES = 500;
 const LOOKUP_CACHE_TTL_MS      = 12 * HOUR_MS;
 const HRD_QUERY_TIMEOUT_MS     = 20000;
+const HRD_QUEUE_MAX            = 20;           // dupe checks waiting their turn (one runs at a time)
+const DUPE_CUSTOM_MIN          = 1;            // custom dupe window: whole number of hours/days/weeks
+const DUPE_CUSTOM_MAX          = 3650;
+const QRZ_TEST_MIN_MS          = 10000;        // Test Login at most this often
+
+// Requests from the browser (security gate for /api and the WebSocket)
+const WS_MAX_PAYLOAD_BYTES     = 64 * 1024;    // browser -> server messages are tiny
+const THROTTLED_MESSAGE        = 'Refreshed a moment ago — please wait a minute.';
+const NETS_MANUAL_REFRESH_MIN_MS     = 60000;
+const SKIMMERS_MANUAL_REFRESH_MIN_MS = 60000;
 
 // Active Nets
 const NETFINDER_START_DELAY_MS = 5000;
 const NET_FAVORITES_MAX        = 200;
 const NET_FAVORITE_FIELD_MAX   = 200;
 const NET_FAVORITE_FIELDS      = ['name', 'frequency', 'band', 'mode', 'schedule', 'notes'];
+const NET_FAVORITE_FREQ_TOLERANCE_KHZ = 5;
+const NET_STARTING_SOON_MS     = 5 * 60 * 1000;   // a net this close to its start counts as on the air
+const NET_ASSUMED_LENGTH_MS    = HOUR_MS;         // a scheduled net is taken to run this long
+const NET_UPCOMING_WINDOW_MS   = 4 * HOUR_MS;     // "Coming Soon": starts within this time
+const NET_LAYOUT_UNKNOWN_MSG   = 'No nets could be read from the page (page layout not recognized). Showing the last list that loaded.';
+
+// Special Events titles cut from long descriptions
+const SE_TITLE_MAX_CHARS       = 90;
+const SE_VA3RJ_TITLE_MAX_CHARS = 110;
 
 // Ham Radio News: feeds and ranking. "primary" outranks "secondary"; a feature outranks routine items.
 const NEWS_FEEDS = [
@@ -1074,6 +1093,15 @@ function stripHtml(s) {
           .replace(/\s+/g, ' ').trim();
 }
 
+// Shorten text to at most maxChars at a word boundary, marking the cut with "…"
+function cutAtWord(text, maxChars) {
+  const t = String(text || '').trim();
+  if (t.length <= maxChars) return t;
+  const cut = t.slice(0, maxChars - 1);
+  const atWord = cut.replace(/\s+\S*$/, '');
+  return (atWord.length >= maxChars / 2 ? atWord : cut).replace(/[\s.,;:\-–—]+$/, '') + '…';
+}
+
 const reject = (reasons, why) => { reasons[why] = (reasons[why] || 0) + 1; };
 
 // A callsign as printed in a calendar -> upper-case call, or '' when it is a placeholder
@@ -1411,7 +1439,7 @@ function parse425DxPage(html, srcName, srcUrl) {
         ...bandsFromText(description.replace(/(\d)\s*metres?\b/gi, '$1m')),
       ])];
       const rawText = `${periodRaw} ${headline} ${codeText}`.replace(/\s+/g, ' ').trim();
-      const title   = `${entity && entity.length <= 8 ? entity + ': ' : ''}${description.slice(0, 90)}`;
+      const title   = `${entity && entity.length <= 8 ? entity + ': ' : ''}${cutAtWord(description, SE_TITLE_MAX_CHARS)}`;
 
       for (const callSign of callSigns) {
         const eventId = `425dx-${callSign}-${dates.startIso || dates.endIso || 'undated'}`;
@@ -1488,7 +1516,7 @@ function parseVa3rjPage(html, srcName, srcUrl) {
       seen.add(eventId);
 
       const qslM  = /\bQSL\b.*$/i.exec(description);
-      const title = (qslM ? description.slice(0, qslM.index) : description).replace(/[\s.,;:]+$/, '').slice(0, 110) || callSign;
+      const title = cutAtWord((qslM ? description.slice(0, qslM.index) : description).replace(/[\s.,;:]+$/, ''), SE_VA3RJ_TITLE_MAX_CHARS) || callSign;
       const dates = computeDateFields(displayFromIso(startIso), displayFromIso(endIso), startIso, endIso);
       if (eM && eM[2]) dates.dateWarning = 'End date is approximate';
 
@@ -1607,10 +1635,14 @@ const qrz = {
 function loadEnvFile() {
   try {
     const text = fs.readFileSync(ENV_FILE, 'utf8');
-    for (const line of text.split('\n')) {
+    const unreadable = [];
+    text.split('\n').forEach((line, i) => {
       const m = /^([A-Z_]+)=(.*)$/.exec(line.trim());
       if (m) process.env[m[1]] = m[2];
-    }
+      else if (line.trim() && !line.trim().startsWith('#')) unreadable.push(i + 1);
+    });
+    // Line numbers only: the values may be the QRZ login and must never reach a log
+    if (unreadable.length) console.error(`[qrz] .env: line(s) ${unreadable.join(', ')} are not NAME=value and were ignored`);
   } catch (e) {
     // No .env yet is normal on first run (QRZ simply stays unconfigured); anything else is worth knowing
     if (e.code !== 'ENOENT') console.error('[qrz] could not read .env:', e.message);
@@ -1657,26 +1689,56 @@ async function qrzLogin() {
   qrz.sessionKey = await qrzSessionKey(qrz.username, qrz.password);
 }
 
-async function qrzLookup(call) {
-  const cached = qrz.cache.get(call);
-  if (cached) return cached;
-  if (!qrz.sessionKey) await qrzLogin();
+// Suffixes that say where a station is operating, not who it is: QRZ lists the base callsign
+const QRZ_PORTABLE_SUFFIX_RE = /^(P|M|MM|AM|QRP|A|\d)$/;
+const looksLikeCallsign = part => /^[A-Z0-9]{3,}$/.test(part) && /\d/.test(part) && /[A-Z]/.test(part);
 
+// The callsign to ask QRZ for first: W1AW/P -> W1AW, W1AW/4 -> W1AW; anything else unchanged
+function qrzQueryCall(call) {
+  const parts = call.split('/');
+  return parts.length === 2 && QRZ_PORTABLE_SUFFIX_RE.test(parts[1]) && looksLikeCallsign(parts[0]) ? parts[0] : call;
+}
+
+// One QRZ callsign query (logs in again once when the session has expired). Returns the XML.
+async function qrzFetchCall(call) {
+  if (!qrz.sessionKey) await qrzLogin();
   const doFetch = () => httpGet(
     `${QRZ_XML_URL}?s=${qrz.sessionKey};callsign=${encodeURIComponent(call)}`
   );
-
   let xml = await doFetch();
   if (/Session Timeout|Invalid session/i.test(xml)) {
     await qrzLogin();
     xml = await doFetch();
   }
+  return xml;
+}
 
-  const err = xmlVal(xml, 'Error');
+// Throws with err.notFound = true and a plain sentence when QRZ has no record of the callsign
+async function qrzLookup(call) {
+  const cached = qrz.cache.get(call);
+  if (cached) return cached;
+
+  let queried = qrzQueryCall(call);
+  let xml = await qrzFetchCall(queried);
+  let err = xmlVal(xml, 'Error');
+  if (err && /not found/i.test(err) && call.includes('/')) {
+    // VE3/W1AW, W1AW/VE3, W1AW/P5 ...: try once more with the longest part that looks like a callsign
+    const longest = call.split('/').filter(looksLikeCallsign).sort((a, b) => b.length - a.length)[0];
+    if (longest && longest !== queried) {
+      queried = longest;
+      xml = await qrzFetchCall(queried);
+      err = xmlVal(xml, 'Error');
+    }
+  }
+  if (err && /not found/i.test(err)) {
+    const notFound = new Error(`${call} was not found on QRZ.`);
+    notFound.notFound = true;
+    throw notFound;
+  }
   if (err) throw new Error(err);
 
   const data = {
-    call:    xmlVal(xml, 'call') || call,
+    call:    xmlVal(xml, 'call') || queried,
     fname:   xmlVal(xml, 'fname'),
     name:    xmlVal(xml, 'name'),
     city:    xmlVal(xml, 'addr2'),
@@ -1686,7 +1748,7 @@ async function qrzLookup(call) {
     county:  xmlVal(xml, 'county'),
     cqzone:  xmlVal(xml, 'cqzone'),
     ituzone: xmlVal(xml, 'ituzone'),
-    url:     `https://www.qrz.com/db/${encodeURIComponent(call)}`,
+    url:     `https://www.qrz.com/db/${encodeURIComponent(queried)}`,
   };
 
   qrz.cache.set(call, data);
@@ -1706,27 +1768,74 @@ const DUPE_WINDOWS = {
   '24h':  { ms: 24 * HOUR_MS, label: 'last 24 hours' },
   '48h':  { ms: 48 * HOUR_MS, label: 'last 48 hours' },
   '72h':  { ms: 72 * HOUR_MS, label: 'last 72 hours' },
-  '1w':   { ms: 7 * DAY_MS,   label: 'last 1 week' },
+  '1w':   { ms: 7 * DAY_MS,   label: 'last week' },
   'ever': { ms: Infinity,     label: 'ever' },
 };
 const DUPE_CUSTOM_UNITS  = { hours: HOUR_MS, days: DAY_MS, weeks: 7 * DAY_MS };
 const DUPE_DEFAULT_WINDOW = '24h';
 const isDupeWindowType = t => t === 'custom' || Object.prototype.hasOwnProperty.call(DUPE_WINDOWS, t);
 
-let dupeConfig = {
+// mdbPath '' means "the default path" (DEFAULT_HRD_LOG_PATH), so the default can always be restored
+const DUPE_DEFAULTS = {
   enabled:     false,
-  mdbPath:     DEFAULT_HRD_LOG_PATH,
+  mdbPath:     '',
   windowType:  DUPE_DEFAULT_WINDOW,
   customValue: 7,
   customUnit:  'days',
 };
+let dupeConfig = { ...DUPE_DEFAULTS };
+let dupeConfigWarning = '';   // plain text for Configure when the saved settings could not all be used
 
+const hrdLogPath = (cfg = dupeConfig) => cfg.mdbPath || DEFAULT_HRD_LOG_PATH;
+
+// Why an HRD log path cannot be used, as a plain sentence; '' when it can ('' itself = default path)
+function mdbPathProblem(p) {
+  if (typeof p !== 'string') return 'The HRD logbook path must be text.';
+  if (p === '') return '';
+  if (/^[\\/]{2}/.test(p)) return 'The HRD logbook must be on this PC, not on a network share. Type a path that starts with a drive letter, like C:\\.';
+  if (!/^[A-Za-z]:[\\/]/.test(p) || !isSafeMdbPath(p)) {
+    return 'The HRD logbook path must be the full path of a .mdb or .accdb file, starting with a drive letter (for example C:\\...\\HRD My Logbook.mdb).';
+  }
+  return '';
+}
+
+// Why one dupe-check setting cannot be used, as a plain sentence; '' when it is fine
+function dupeSettingProblem(field, value) {
+  switch (field) {
+    case 'enabled':     return typeof value === 'boolean' ? '' : 'Dupe Mode must be either on or off.';
+    case 'mdbPath':     return mdbPathProblem(value);
+    case 'windowType':  return typeof value === 'string' && isDupeWindowType(value) ? '' : 'Choose a dupe window from the list.';
+    case 'customValue': return Number.isInteger(value) && value >= DUPE_CUSTOM_MIN && value <= DUPE_CUSTOM_MAX ? ''
+                             : `The custom dupe window must be a whole number from ${DUPE_CUSTOM_MIN} to ${DUPE_CUSTOM_MAX}.`;
+    case 'customUnit':  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(DUPE_CUSTOM_UNITS, value) ? ''
+                             : 'Choose hours, days or weeks for the custom dupe window.';
+    default:            return '';
+  }
+}
+
+// Each saved setting is checked on its own: a bad one falls back to its default, the rest are kept,
+// and Configure is told (configWarning) so the change is not silent.
 function loadDupeConfig() {
+  let saved;
   try {
-    Object.assign(dupeConfig, JSON.parse(fs.readFileSync(DUPE_CONFIG_PATH, 'utf8')));
+    saved = JSON.parse(fs.readFileSync(DUPE_CONFIG_PATH, 'utf8'));
   } catch (e) {
     // No file yet is normal on first run; a damaged file falls back to defaults, loudly
-    if (e.code !== 'ENOENT') console.error('[dupe] could not read dupe-config.json, using defaults:', e.message);
+    if (e.code === 'ENOENT') return;
+    console.error('[dupe] could not read dupe-config.json, using defaults:', e.message);
+    dupeConfigWarning = 'The saved dupe-check settings could not be read, so the defaults are in use. Check them and press Save.';
+    return;
+  }
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = {};
+  const reset = [];
+  for (const field of Object.keys(DUPE_DEFAULTS)) {
+    if (saved[field] === undefined) continue;
+    if (dupeSettingProblem(field, saved[field])) reset.push(field);
+    else dupeConfig[field] = saved[field];
+  }
+  if (reset.length) {
+    console.error(`[dupe] dupe-config.json: unusable value(s) for ${reset.join(', ')}; defaults used for those`);
+    dupeConfigWarning = 'Some saved dupe-check settings could not be used and were reset to their defaults. Check them and press Save.';
   }
 }
 
@@ -1735,22 +1844,28 @@ function saveDupeConfig(cfg) {
   const next = { ...dupeConfig, ...cfg };
   writeFileAtomic(DUPE_CONFIG_PATH, JSON.stringify(next, null, 2));
   dupeConfig = next;
+  dupeConfigWarning = '';
 }
 
 // The log path is placed inside a database connection string and a PowerShell script, so it must
 // be a plain Access database path with none of the characters that could break out of either.
 function isSafeMdbPath(p) {
-  return typeof p === 'string' && p.length <= 400 && /\.(mdb|accdb)$/i.test(p) && !/[;"\r\n\0]/.test(p);
+  // A network (UNC) path would make Windows send this PC's login to whatever server it names
+  return typeof p === 'string' && p.length <= 400 && /\.(mdb|accdb)$/i.test(p) && !/[;"\r\n\0]/.test(p) && !/^[\\/]{2}/.test(p);
 }
 
-// { ms, label } for the configured dupe window
+// { ms, label, text } for the configured dupe window. text reads after a sentence:
+// "in the last 24 hours", "in the last 3 days", "ever".
 function dupeWindow(cfg) {
+  let w;
   if (cfg.windowType === 'custom') {
     const count = Number(cfg.customValue) || 7;
     const unit  = Object.prototype.hasOwnProperty.call(DUPE_CUSTOM_UNITS, cfg.customUnit) ? cfg.customUnit : 'days';
-    return { ms: count * DUPE_CUSTOM_UNITS[unit], label: `last ${count} ${unit}` };
+    w = { ms: count * DUPE_CUSTOM_UNITS[unit], label: `last ${count} ${count === 1 ? unit.replace(/s$/, '') : unit}` };
+  } else {
+    w = DUPE_WINDOWS[cfg.windowType] || DUPE_WINDOWS[DUPE_DEFAULT_WINDOW];
   }
-  return DUPE_WINDOWS[cfg.windowType] || DUPE_WINDOWS[DUPE_DEFAULT_WINDOW];
+  return { ...w, text: w.ms === Infinity ? 'ever' : `in the ${w.label}` };
 }
 
 const HRD_MODE_MAP = {
@@ -1776,28 +1891,65 @@ function normalizeSpotMode(mode) {
   return 'Digital';
 }
 
+// The Access driver's own messages, turned into what the user can do about them
+const HRD_NO_PROVIDER_RE = /provider cannot be found|not registered|class not registered|80040154/i;
+const HRD_LOCKED_RE      = /already opened exclusively|already in use|could not lock|locked|cannot open or write to the file/i;
+const HRD_NOT_DB_RE      = /unrecognized database format|not a valid (database|file)|cannot open a database created with a previous version/i;
+const HRD_NO_FILE_RE     = /could not find file|is not a valid path/i;
+const HRD_NO_TABLE_RE    = /cannot find the (input )?table|TABLE_HRD_CONTACTS_V01/i;
+
+function hrdOpenProblem(mdbPath, aceError, jetError) {
+  const aceMissing = !aceError || HRD_NO_PROVIDER_RE.test(aceError);
+  const jetMissing = !jetError || HRD_NO_PROVIDER_RE.test(jetError);
+  if (aceMissing && jetMissing) {
+    return "The Microsoft Access database driver is not installed. Install 'Microsoft Access Database Engine 2016 Redistributable' (64-bit), then try again.";
+  }
+  const reason = aceMissing ? jetError : aceError;   // the real error, not "provider not found"
+  console.error('[HRD] logbook could not be opened:', reason);
+  if (HRD_NO_FILE_RE.test(reason)) return `Your HRD logbook was not found at ${mdbPath}. Check the path in Configure.`;
+  if (HRD_LOCKED_RE.test(reason)) {
+    return `Your HRD logbook at ${mdbPath} is locked by another program or Windows did not allow reading it. Close any program that has it open on its own and try again.`;
+  }
+  if (HRD_NOT_DB_RE.test(reason)) {
+    return `The file at ${mdbPath} is not a valid Access database, so it cannot be your HRD logbook. Check the path in Configure.`;
+  }
+  return `The logbook could not be read: ${reason}`;
+}
+
 async function queryHrdContacts(call) {
-  const mdbPath = dupeConfig.mdbPath;
-  if (!mdbPath) throw new Error('HRD log path not configured');
-  if (!isSafeMdbPath(mdbPath)) throw new Error('HRD log path is not a valid .mdb file path — check Configure');
+  const mdbPath = hrdLogPath();
+  const pathProblem = mdbPathProblem(mdbPath);
+  if (pathProblem) throw new Error(pathProblem);
+  if (!fs.existsSync(mdbPath)) throw new Error(`Your HRD logbook was not found at ${mdbPath}. Check the path in Configure.`);
 
   // Sanitize inputs for embedding in a PowerShell script string
   const safeCall  = call.toUpperCase().replace(/[^A-Z0-9/\-]/g, '');
-  // Single-quote the path for PowerShell — escape any embedded single quotes
-  const psPath    = mdbPath.replace(/'/g, "''");
 
   // PowerShell script — uses ADODB COM object + ConvertTo-Json (PS 5.1+)
   // Table is TABLE_HRD_CONTACTS_V01; COL_TIME_ON holds full datetime; COL_FREQ is in Hz.
+  // The path arrives in an environment variable (never pasted into the script text), and the
+  // output is UTF-8 so a path or message with accents (é, ü) comes back unmangled.
   const ps1 = `
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+$hrdPath = $env:SPOTON_HRD_PATH
 try {
   $conn = New-Object -ComObject ADODB.Connection
   # Mode=17 = adModeRead(1) | adModeShareDenyNone(16)
   # Opens read-only without holding any locks, so HRD can keep writing concurrently.
   $opened = $false
-  # The ACE provider is tried first; when it is not installed the Jet provider below is used instead
-  try { $conn.Open('Provider=Microsoft.ACE.OLEDB.12.0;Data Source=${psPath};Mode=17;Jet OLEDB:Database Locking Mode=0'); $opened = $true } catch {}
-  if (-not $opened) { $conn.Open('Provider=Microsoft.Jet.OLEDB.4.0;Data Source=${psPath};Mode=17;Jet OLEDB:Database Locking Mode=0') }
+  $aceError = ''
+  # The ACE provider is tried first; when it is not installed the Jet provider below is used instead.
+  # Both errors are reported, so Node can tell "driver missing" from "file locked / not a database".
+  try { $conn.Open("Provider=Microsoft.ACE.OLEDB.12.0;Data Source=$hrdPath;Mode=17;Jet OLEDB:Database Locking Mode=0"); $opened = $true }
+  catch { $aceError = $_.Exception.Message }
+  if (-not $opened) {
+    try { $conn.Open("Provider=Microsoft.Jet.OLEDB.4.0;Data Source=$hrdPath;Mode=17;Jet OLEDB:Database Locking Mode=0") }
+    catch {
+      Write-Output (ConvertTo-Json @{openError=@{ace=$aceError; jet=$_.Exception.Message}} -Compress)
+      exit
+    }
+  }
   $sql = "SELECT COL_CALL,COL_BAND,COL_MODE,COL_FREQ,COL_TIME_ON FROM TABLE_HRD_CONTACTS_V01 WHERE COL_CALL='${safeCall}' ORDER BY COL_TIME_ON DESC"
   $rs = $conn.Execute($sql)
   $rows = [System.Collections.Generic.List[object]]::new()
@@ -1822,29 +1974,62 @@ try {
   return new Promise((resolve, reject) => {
     // Unpredictable name + exclusive create: another program cannot pre-plant or swap the script
     const tmp = path.join(os.tmpdir(), `spoton_hrd_${crypto.randomBytes(8).toString('hex')}.ps1`);
-    try { fs.writeFileSync(tmp, ps1, { encoding: 'utf8', flag: 'wx' }); }
-    catch (e) { return reject(new Error('Cannot write temp file: ' + e.message)); }
+    // With a byte-order mark Windows PowerShell 5.1 reads the script as UTF-8 (without one it
+    // assumes the ANSI code page, which breaks any non-ASCII character in it).
+    try { fs.writeFileSync(tmp, '﻿' + ps1, { encoding: 'utf8', flag: 'wx' }); }
+    catch (e) { return reject(new Error('The dupe check could not start: a temporary file could not be written (' + e.message + ').')); }
 
     // execFile passes arguments directly (no command shell). ExecutionPolicy Bypass applies to
     // this one process only and is needed because the generated script is unsigned.
     const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tmp];
-    execFile('powershell', args, { timeout: HRD_QUERY_TIMEOUT_MS, encoding: 'utf8', windowsHide: true }, (err, stdout, stderr) => {
+    const env  = { ...process.env, SPOTON_HRD_PATH: mdbPath };
+    execFile('powershell', args, { timeout: HRD_QUERY_TIMEOUT_MS, encoding: 'utf8', windowsHide: true, env }, (err, stdout, stderr) => {
       fs.unlink(tmp, (unlinkErr) => {
         if (unlinkErr) console.error('[HRD] could not remove temp script:', unlinkErr.message);
       });
       if (stderr && stderr.trim()) console.error('[HRD] stderr:', stderr.trim());
-      const out = (stdout || '').trim();
+      const out = (stdout || '').replace(/^﻿/, '').trim();
       if (!out) {
-        const detail = err ? (stderr || '').trim() || err.message : 'no output from PowerShell';
-        return reject(new Error('HRD query produced no output: ' + detail));
+        if (err && err.killed) {
+          return reject(new Error(`The logbook did not answer within ${HRD_QUERY_TIMEOUT_MS / 1000} seconds. Try again; if it keeps happening, restart Ham Radio Deluxe.`));
+        }
+        const detail = err ? (stderr || '').trim() || err.message : 'Windows PowerShell gave no answer';
+        return reject(new Error('The logbook could not be read: ' + detail));
       }
       let result;
       try { result = JSON.parse(out); }
-      catch (_) { return reject(new Error('Unexpected database response: ' + out.slice(0, 300))); }
-      if (result.error) return reject(new Error(result.error));
+      catch (e) {
+        console.error('[HRD] unexpected answer from PowerShell:', e.message, out.slice(0, 300));
+        return reject(new Error('The logbook could not be read: the database gave an answer Spot On does not understand.'));
+      }
+      if (result.openError) return reject(new Error(hrdOpenProblem(mdbPath, result.openError.ace, result.openError.jet)));
+      if (result.error) {
+        return reject(new Error(HRD_NO_TABLE_RE.test(result.error)
+          ? `The file at ${mdbPath} is an Access database but not an HRD logbook (it has no HRD contacts table). Check the path in Configure.`
+          : `The logbook could not be read: ${result.error}`));
+      }
       resolve(result.contacts || []);
     });
   });
+}
+
+// Dupe checks run one at a time (each one starts a PowerShell and opens the logbook). A check for a
+// callsign that is already waiting or running shares that one's answer instead of queueing again.
+let hrdQueueTail = Promise.resolve();
+const hrdPending = new Map();   // "path|CALL" -> promise of contacts
+
+function queuedHrdQuery(call) {
+  const key = `${hrdLogPath()}|${call}`;
+  if (hrdPending.has(key)) return hrdPending.get(key);
+  if (hrdPending.size >= HRD_QUEUE_MAX) {
+    return Promise.reject(new Error('Too many dupe checks are waiting. Wait a few seconds and try again.'));
+  }
+  const job = hrdQueueTail.then(() => queryHrdContacts(call));
+  hrdPending.set(key, job);
+  // The next check waits for this one to end either way; its own caller receives any error
+  hrdQueueTail = job.then(() => undefined, () => undefined);
+  job.then(() => hrdPending.delete(key), () => hrdPending.delete(key));
+  return job;
 }
 
 // Parse HRD COL_TIME_ON: "MM/DD/YYYY HH:MM:SS" (stored as UTC). Returns 0 when unreadable.
@@ -1906,6 +2091,46 @@ function startSource(config, callsign) {
 const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
+
+// --- Request gate: only Spot On's own page may use the API and the WebSocket ---
+// Any web page open in the browser could otherwise send requests to this local server (simple
+// text/plain POSTs need no permission) or, through DNS rebinding, read its answers.
+const LOOPBACK_NAMES = ['localhost', '127.0.0.1', '[::1]'];
+const LAN_MODE = !['127.0.0.1', 'localhost', '::1'].includes(HOST);   // SPOTON_HOST set: explicit opt-in
+const REFUSED_ORIGIN_MESSAGE = 'Refused: this request did not come from the Spot On page. Use Spot On in its own browser tab.';
+const REFUSED_TYPE_MESSAGE   = 'Refused: Spot On only accepts requests sent by its own page.';
+
+// Host header names this server (blocks DNS rebinding). In LAN mode any name is accepted.
+function isAllowedHost(hostHeader) {
+  if (LAN_MODE) return true;
+  const host = String(hostHeader || '').toLowerCase();
+  return LOOPBACK_NAMES.some(name => host === `${name}:${PORT}` || (PORT === 80 && host === name));
+}
+
+// No Origin header (curl, the launcher, Node) is allowed; a browser's Origin must be this server itself
+function isOwnOrigin(origin, hostHeader, fetchSite) {
+  if (fetchSite === 'cross-site') return false;
+  if (origin === undefined) return true;
+  return String(origin).toLowerCase() === `http://${String(hostHeader || '').toLowerCase()}`;
+}
+
+app.use('/api', (req, res, next) => {
+  if (!isAllowedHost(req.headers.host) || !isOwnOrigin(req.headers.origin, req.headers.host, req.headers['sec-fetch-site'])) {
+    return res.status(403).json({ error: REFUSED_ORIGIN_MESSAGE });
+  }
+  // A POST that carries a body must say it is JSON (a page cannot send that cross-site without permission)
+  const hasBody = Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'] !== undefined;
+  if (req.method !== 'GET' && req.method !== 'HEAD' && hasBody && !req.is('application/json')) {
+    return res.status(415).json({ error: REFUSED_TYPE_MESSAGE });
+  }
+  next();
+});
+
+// One throttle per manual-refresh route: busy() is true within minMs of the last mark()
+function makeThrottle(minMs) {
+  let lastAt = 0;
+  return { busy: () => Date.now() - lastAt < minMs, mark: () => { lastAt = Date.now(); } };
+}
 
 app.post('/api/connect', (req, res) => {
   const { sources } = req.body || {};
@@ -1969,12 +2194,21 @@ app.get('/api/qrz/status', (_req, res) => {
 });
 
 app.post('/api/qrz/credentials', (req, res) => {
-  const { username = '', password = '', enabled = false } = req.body || {};
+  const { username = '', password = '', enabled = qrz.enabled } = req.body || {};
+  if (typeof username !== 'string' || typeof password !== 'string') {
+    return res.status(400).json({ error: 'The QRZ username and password must be text.' });
+  }
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'QRZ lookups must be either on or off.' });
   // Stray spaces from copy-and-paste are the usual reason a correct login is refused
-  const finalUser = String(username).trim() || qrz.username;
-  const finalPass = String(password).trim() || qrz.password;
+  const finalUser = username.trim() || qrz.username;
+  const finalPass = password.trim() || qrz.password;
+  if (!finalUser || !finalPass) {
+    return res.status(400).json({ error: enabled
+      ? 'QRZ lookups need your QRZ login. Enter both your QRZ username and password, then save.'
+      : 'Enter both your QRZ username and password.' });
+  }
   try {
-    saveEnvFile(finalUser, finalPass, Boolean(enabled));
+    saveEnvFile(finalUser, finalPass, enabled);
   } catch (e) {
     return res.status(500).json({ error: `QRZ settings were not saved: ${e.message}` });
   }
@@ -1983,13 +2217,19 @@ app.post('/api/qrz/credentials', (req, res) => {
 
 // Tests the login typed in Configure when one is sent (blank fields fall back to the saved
 // values), so Test Login works before Save. Nothing is stored by a test.
+const qrzTestThrottle = makeThrottle(QRZ_TEST_MIN_MS);
+
 app.post('/api/qrz/test', async (req, res) => {
   const { username = '', password = '' } = req.body || {};
   const user = String(username).trim() || qrz.username;
   const pass = String(password).trim() || qrz.password;
   if (!user || !pass) {
-    return res.status(400).json({ error: 'Enter your QRZ username and password first' });
+    return res.status(400).json({ error: 'Enter both your QRZ username and password.' });
   }
+  if (qrzTestThrottle.busy()) {
+    return res.status(429).json({ error: 'Tested a moment ago — please wait a few seconds and try again.' });
+  }
+  qrzTestThrottle.mark();
   try {
     const key = await qrzSessionKey(user, pass);
     if (user === qrz.username && pass === qrz.password) qrz.sessionKey = key;
@@ -2004,7 +2244,7 @@ app.get('/api/qrz/lookup', async (req, res) => {
   if (!qrz.enabled) return res.status(403).json({ error: 'QRZ lookup is disabled' });
   if (!qrz.username || !qrz.password) return res.status(403).json({ error: 'QRZ credentials not configured' });
   try { res.json(await qrzLookup(call)); }
-  catch (e) { res.status(500).json({ error: e.message }); }
+  catch (e) { res.status(e.notFound ? 404 : 500).json({ error: e.message }); }
 });
 
 // Park detail lookups: validate the reference, fetch once, remember the answer
@@ -2029,46 +2269,56 @@ function referenceLookupRoute(route, refPattern, urlFor) {
 // POTA reference: PROGRAM-NUMBER, e.g. US-1234
 referenceLookupRoute('/api/pota/park',   /^[A-Z0-9]{1,6}-[A-Z0-9]{1,8}$/,  ref => `${POTA_PARK_URL}${encodeURIComponent(ref)}`);
 
+// mdbPath is the saved path ('' = the default); defaultMdbPath says what the default is;
+// windowText is the saved window in words; configWarning is set when saved settings were unusable.
 app.get('/api/dupe-config', (_req, res) => {
   const { enabled, mdbPath, windowType, customValue, customUnit } = dupeConfig;
-  res.json({ enabled, mdbPath, windowType, customValue, customUnit });
+  res.json({ enabled, mdbPath, defaultMdbPath: DEFAULT_HRD_LOG_PATH, windowType, customValue, customUnit,
+             windowText: dupeWindow(dupeConfig).text, configWarning: dupeConfigWarning });
 });
 
+// Partial updates are fine (the header checkbox sends only `enabled`); every field that is sent
+// must have the right type and a usable value, or nothing is saved.
 app.post('/api/dupe-config', (req, res) => {
-  const { enabled, mdbPath, windowType, customValue, customUnit } = req.body || {};
-  const next = {
-    enabled:     Boolean(enabled),
-    mdbPath:     String(mdbPath     ?? dupeConfig.mdbPath).trim(),
-    windowType:  String(windowType  ?? dupeConfig.windowType),
-    customValue: Number(customValue ?? dupeConfig.customValue) || 1,
-    customUnit:  String(customUnit  ?? dupeConfig.customUnit),
-  };
-  if (next.mdbPath && !isSafeMdbPath(next.mdbPath)) {
-    return res.status(400).json({ error: 'HRD log path must be the full path of a .mdb or .accdb file' });
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const next = { ...dupeConfig };
+  for (const field of Object.keys(DUPE_DEFAULTS)) {
+    if (body[field] === undefined) continue;
+    const value = field === 'mdbPath' && typeof body[field] === 'string' ? body[field].trim() : body[field];
+    const problem = dupeSettingProblem(field, value);
+    if (problem) return res.status(400).json({ error: problem });
+    next[field] = value;
   }
-  if (!isDupeWindowType(next.windowType)) return res.status(400).json({ error: 'Unknown dupe window' });
-  if (!Object.prototype.hasOwnProperty.call(DUPE_CUSTOM_UNITS, next.customUnit)) {
-    return res.status(400).json({ error: 'Unknown dupe window unit' });
+  // Turning dupe checking on needs a logbook that is really there
+  if (next.enabled && !fs.existsSync(hrdLogPath(next))) {
+    return res.status(400).json({ error: `Your HRD logbook was not found at ${hrdLogPath(next)}. Check the path in Configure.` });
   }
   try {
     saveDupeConfig(next);
   } catch (e) {
     return res.status(500).json({ error: `Dupe-check settings were not saved: ${e.message}` });
   }
-  res.json({ ok: true });
+  res.json({ ok: true, mdbPath: dupeConfig.mdbPath, windowText: dupeWindow(dupeConfig).text });
 });
 
+// windowType absent or 'config' = the window saved in Configure; any other window type overrides it.
+// The answer says which window was used: windowType, windowFrom ('config' / 'panel'), windowText.
 app.post('/api/dupe-check', async (req, res) => {
   const { call, band, mode, windowType } = req.body || {};
-  if (!call) return res.status(400).json({ error: 'call is required' });
-  if (!dupeConfig.enabled) return res.status(403).json({ error: 'Dupe check is disabled' });
-  if (windowType && !isDupeWindowType(windowType)) return res.status(400).json({ error: 'Unknown dupe window' });
+  const callUpper = typeof call === 'string' ? call.trim().toUpperCase() : '';
+  if (!callUpper) return res.status(400).json({ error: 'Type a callsign to check.' });
+  if (!CALLSIGN_RE.test(callUpper)) return res.status(400).json({ error: 'That does not look like a callsign.' });
+  if (!dupeConfig.enabled) return res.status(403).json({ error: 'Dupe checking is turned off. Tick Dupe Mode (top of the window) or enable it in Configure.' });
+  const useSaved = windowType === undefined || windowType === null || windowType === '' || windowType === 'config';
+  if (!useSaved && !(typeof windowType === 'string' && isDupeWindowType(windowType))) {
+    return res.status(400).json({ error: 'Choose a dupe window from the list.' });
+  }
 
   try {
-    const contacts = await queryHrdContacts(String(call).toUpperCase().trim());
+    const contacts = await queuedHrdQuery(callUpper);
     const nowMs    = Date.now();
-    const effCfg   = windowType ? { ...dupeConfig, windowType } : dupeConfig;
-    const { ms: windowMs, label } = dupeWindow(effCfg);
+    const effCfg   = useSaved ? dupeConfig : { ...dupeConfig, windowType };
+    const { ms: windowMs, label, text: windowText } = dupeWindow(effCfg);
     const spotMode = mode ? normalizeSpotMode(mode) : '';  // '' = any mode
 
     const results = contacts.map(c => {
@@ -2084,16 +2334,16 @@ app.post('/api/dupe-check', async (req, res) => {
 
     const hasDupe      = results.some(r => r.isDupe);
     const workedBefore = !hasDupe && results.some(r => r.bandMatch && r.modeMatch);
-    const callUpper    = String(call).toUpperCase();
     const bandStr      = band     || 'any band';
     const modeStr      = spotMode || 'any mode';
 
     let statusMsg;
-    if      (hasDupe)      statusMsg = `DUPE: Worked ${callUpper} on ${bandStr} ${modeStr} within ${label}`;
-    else if (workedBefore) statusMsg = `WORKED BEFORE: ${callUpper} worked on ${bandStr} ${modeStr}, but not within ${label}`;
-    else                   statusMsg = `NOT A DUPE: No ${callUpper} contact on ${bandStr} ${modeStr} within ${label}`;
+    if      (hasDupe)      statusMsg = `DUPE: ${callUpper} already worked on ${bandStr} ${modeStr}${windowMs === Infinity ? '' : ' ' + windowText}`;
+    else if (workedBefore) statusMsg = `WORKED BEFORE: ${callUpper} worked on ${bandStr} ${modeStr}, but not ${windowText}`;
+    else                   statusMsg = `NOT A DUPE: ${callUpper} not worked on ${bandStr} ${modeStr} ${windowText}`;
 
-    res.json({ call: callUpper, band, mode: spotMode, windowLabel: label, hasDupe, workedBefore, statusMsg, contacts: results });
+    res.json({ call: callUpper, band, mode: spotMode, windowType: effCfg.windowType, windowFrom: useSaved ? 'config' : 'panel',
+               windowLabel: label, windowText, hasDupe, workedBefore, statusMsg, contacts: results });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -2108,7 +2358,7 @@ let seManualThrottleAt = 0;
 app.post('/api/special-events/refresh', async (_req, res) => {
   const now = Date.now();
   if (now - seManualThrottleAt < SE_MANUAL_REFRESH_MIN_MS) {
-    return res.status(429).json({ error: `Wait at least ${SE_MANUAL_REFRESH_MIN_MS / 1000} seconds between manual refreshes` });
+    return res.status(429).json({ error: THROTTLED_MESSAGE });
   }
   let found = false;
   for (const [name, src] of sourceStates) {
@@ -2119,7 +2369,11 @@ app.post('/api/special-events/refresh', async (_req, res) => {
   res.json({ status: 'refreshing' });
 });
 
+const skimmersRefreshThrottle = makeThrottle(SKIMMERS_MANUAL_REFRESH_MIN_MS);
+
 app.post('/api/rbn/refresh-skimmers', (_req, res) => {
+  if (skimmersRefreshThrottle.busy()) return res.status(429).json({ error: THROTTLED_MESSAGE });
+  skimmersRefreshThrottle.mark();
   pollRbnSkimmers();   // re-read the RBN skimmer directory (locations)
   let count = 0;
   for (const [name, src] of sourceStates) {
@@ -2420,6 +2674,44 @@ function parseNetLoggerHtml(html) {
   return nets;
 }
 
+// --- NetFinder start times ---
+// NetFinder writes a weekly start as "19:30 UTC Monday" (or a daily one as "19:30 UTC"). Returns
+// the start of the occurrence that is running now or comes next, in epoch ms; null when the text
+// is not a UTC time this reads (a full ISO date-time with Z is accepted too).
+const WEEKDAY_NAMES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const NETFINDER_TIME_RE = /^(\d{1,2}):?(\d{2})\s*(?:UTC|GMT|Z)\b\s*,?\s*([A-Za-z]+)?/i;
+
+function netFinderStartMs(text, now = Date.now()) {
+  const s = String(text || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?Z$/i.test(s)) return Date.parse(s);
+  const m = NETFINDER_TIME_RE.exec(s);
+  if (!m) return null;
+  const hh = Number(m[1]), mm = Number(m[2]);
+  if (hh > 23 || mm > 59) return null;
+  let weekday = null;
+  if (m[3]) {
+    weekday = WEEKDAY_NAMES.indexOf(m[3].slice(0, 3).toLowerCase());
+    if (weekday < 0) return null;            // a word that is not a day: do not guess
+  }
+  const d = new Date(now);
+  let start = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), hh, mm);
+  if (weekday !== null) start += ((weekday - d.getUTCDay() + 7) % 7) * DAY_MS;
+  const period = weekday !== null ? 7 * DAY_MS : DAY_MS;
+  // Step to the occurrence that has not finished yet: started less than a net's length ago, or later
+  while (start > now - NET_ASSUMED_LENGTH_MS + period) start -= period;
+  while (start <= now - NET_ASSUMED_LENGTH_MS) start += period;
+  return start;
+}
+
+// Status of a scheduled net from its start time (null = unknown -> SCHEDULED, never "on the air")
+function netStatusAt(startMs, now = Date.now()) {
+  if (!Number.isFinite(startMs)) return 'SCHEDULED';
+  const diffMs = startMs - now;
+  if (diffMs <= NET_STARTING_SOON_MS && diffMs > -NET_ASSUMED_LENGTH_MS) return 'HAPPENING_NOW';
+  if (diffMs > 0 && diffMs <= NET_UPCOMING_WINDOW_MS) return 'UPCOMING';
+  return 'SCHEDULED';
+}
+
 // --- NetFinder parser ---
 function parseNetFinderHtml(html) {
   const nets = [];
@@ -2472,18 +2764,8 @@ function parseNetFinderHtml(html) {
       if (seen.has(key)) continue;
       seen.add(key);
 
-      // Determine status from start time if parseable
-      let status = 'HAPPENING_NOW';
-      let startMs = null;
-      if (startStr) {
-        startMs = parseUtcTimestamp(startStr).getTime();
-        if (!isNaN(startMs)) {     // an unreadable start time leaves the row as "happening now"
-          const diffMs = startMs - now;
-          if (diffMs > 5 * 60 * 1000) status = 'UPCOMING';
-          else if (diffMs > -HOUR_MS) status = 'HAPPENING_NOW';
-          else status = 'SCHEDULED';
-        }
-      }
+      const startMs = netFinderStartMs(startStr, now);
+      const status  = netStatusAt(startMs, now);
 
       nets.push({
         netId:        makeNetId('netfinder', name, freqKhz || freqText),
@@ -2496,6 +2778,7 @@ function parseNetFinderHtml(html) {
         mode:         modeFromText(get('mode') || ''),
         status,
         startUtc:     startStr || null,
+        startMs,                                  // next (or current) start, epoch ms; null when unknown
         elapsed:      '',
         subscribers:  null,
         openedBy:     (get('control', 'ncs', 'opened') || '').trim(),
@@ -2543,17 +2826,16 @@ function mergeNets(nlNets, nfNets, favNets) {
     result.push({ ...nfNets[i], sources: ['NetFinder'] });
   }
 
-  // Mark favorites on any matching net
+  // Mark favorites on every net with the same name (ignoring case, spaces and punctuation) and,
+  // when both give one, the same frequency
+  const netKey   = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const sameName = (a, b) => netKey(a) !== '' && netKey(a) === netKey(b);
   for (const fav of favNets) {
-    const existing = result.find(n => {
-      const nameMatch = n.name.toLowerCase().includes(fav.name.toLowerCase().slice(0, 6)) ||
-                        fav.name.toLowerCase().includes(n.name.toLowerCase().slice(0, 6));
-      const freqKhz = parseFreqKhz(fav.frequency);
-      const freqMatch = !freqKhz || !n.frequencyKhz || Math.abs(n.frequencyKhz - freqKhz) < 5;
-      return nameMatch && freqMatch;
-    });
-    if (existing) {
-      existing.favorite = true;
+    const favKhz = parseFreqKhz(fav.frequency);
+    const matches = result.filter(n => n.source !== 'Favorite' && sameName(n.name, fav.name) &&
+      (!favKhz || !n.frequencyKhz || Math.abs(n.frequencyKhz - favKhz) < NET_FAVORITE_FREQ_TOLERANCE_KHZ));
+    if (matches.length) {
+      for (const n of matches) n.favorite = true;
     } else {
       // Add standalone favorite
       const freqKhz = parseFreqKhz(fav.frequency);
@@ -2601,9 +2883,10 @@ function broadcastNets() {
   broadcast({ type: 'nets_refresh', data: netsPayload() });
 }
 
-// Record a failed refresh for one nets source and mark its cached nets as no longer confirmed
-function markNetSourceFailed(key, why) {
-  netSourceHealth[key].status = 'FAILED';
+// Record a failed refresh for one nets source. STALE = an earlier list is still being shown
+// (each net keeps its own status and is flagged stale: true); FAILED = nothing has ever loaded.
+function markNetSourceFailed(key, why, cache) {
+  netSourceHealth[key].status = cache.length ? 'STALE' : 'FAILED';
   netSourceHealth[key].error  = why;
   console.error(`[nets] ${key} refresh failed: ${why}`);
 }
@@ -2623,13 +2906,14 @@ async function pollNetLogger() {
     }
     if (html === null) throw new Error(lastErr ? (lastErr.message || lastErr.code || 'site could not be reached') : 'site could not be reached');
     const nets = parseNetLoggerHtml(html);
+    // Zero nets is a failure: the page cannot tell "no nets on the air" from "layout changed",
+    // and NetLogger is never empty in practice. The previous list stays, flagged stale.
+    if (!nets.length) throw new Error(NET_LAYOUT_UNKNOWN_MSG);
     markNetSourceOk('netlogger', nets.length);
-    // An empty result keeps the previous list: the page gives no way to tell "no nets on the air"
-    // from "layout changed", and the health row shows the 0 so the user can judge.
-    if (nets.length > 0) netloggerCache = nets;
+    netloggerCache = nets;
   } catch (e) {
-    markNetSourceFailed('netlogger', e.message);
-    netloggerCache = netloggerCache.map(n => ({ ...n, status: 'STALE', confidence: 0.60 }));
+    netloggerCache = netloggerCache.map(n => ({ ...n, stale: true, confidence: 0.60 }));
+    markNetSourceFailed('netlogger', e.message, netloggerCache);
   }
   broadcastNets();
 }
@@ -2638,11 +2922,14 @@ async function pollNetFinder() {
   if (!netsConfig.netfinderEnabled) return;
   try {
     const nets = parseNetFinderHtml(await httpGet(NETFINDER_URL));
+    if (!nets.length) throw new Error(NET_LAYOUT_UNKNOWN_MSG);   // keep the last good list
     markNetSourceOk('netfinder', nets.length);
     netfinderCache = nets;
   } catch (e) {
-    markNetSourceFailed('netfinder', e.message || e.code || 'site could not be reached');
-    netfinderCache = netfinderCache.map(n => ({ ...n, status: 'STALE', confidence: Math.max(0.50, n.confidence - 0.10) }));
+    // Scheduled nets keep moving through the week, so their status is worked out again from the start time
+    netfinderCache = netfinderCache.map(n => ({ ...n, stale: true, status: netStatusAt(n.startMs),
+                                               confidence: Math.max(0.50, n.confidence - 0.10) }));
+    markNetSourceFailed('netfinder', e.message || e.code || 'site could not be reached', netfinderCache);
   }
   broadcastNets();
 }
@@ -2667,8 +2954,8 @@ function scheduleNetFinderPoll() {
 
 function startNetsPolling() {
   if (!netsConfig.enabled) return;
-  netSourceHealth.netlogger.status = netsConfig.netloggerEnabled ? 'OK' : 'DISABLED';
-  netSourceHealth.netfinder.status = netsConfig.netfinderEnabled ? 'OK' : 'DISABLED';
+  netSourceHealth.netlogger.status = netsConfig.netloggerEnabled ? 'LOADING' : 'DISABLED';
+  netSourceHealth.netfinder.status = netsConfig.netfinderEnabled ? 'LOADING' : 'DISABLED';
   if (netsConfig.netloggerEnabled) {
     pollNetLogger().then(() => scheduleNetLoggerPoll());
   }
@@ -2703,8 +2990,12 @@ app.post('/api/nets/favorites', (req, res) => {
   res.json({ status: 'ok', count: netsFavorites.length });
 });
 
+const netsRefreshThrottle = makeThrottle(NETS_MANUAL_REFRESH_MIN_MS);
+
 app.post('/api/nets/refresh', (_req, res) => {
   if (!netsConfig.enabled) return res.status(400).json({ error: 'Active Nets disabled' });
+  if (netsRefreshThrottle.busy()) return res.status(429).json({ error: THROTTLED_MESSAGE });
+  netsRefreshThrottle.mark();
   // Both polls record their own failures in Source Health; this only catches the unexpected
   Promise.all([pollNetLogger(), pollNetFinder()])
     .catch(e => console.error('[nets] refresh error:', e.message));
@@ -2755,10 +3046,7 @@ function rssTagAll(itemXml, tag) {
 function newsExcerpt(text) {
   let t = text.replace(/\s*The post .{0,200}? appeared first on .{0,120}$/i, '')
               .replace(/\s*\[(?:…|\.\.\.)\]\s*$/, '').trim();
-  if (t.length > NEWS_EXCERPT_MAX_CHARS) {
-    t = t.slice(0, NEWS_EXCERPT_MAX_CHARS).replace(/\s+\S*$/, '') + '…';
-  }
-  return t;
+  return cutAtWord(t, NEWS_EXCERPT_MAX_CHARS);
 }
 
 // What kind of article this is. Everything that is not a recognizably routine item is a feature.
@@ -2840,11 +3128,17 @@ function rankedNews(now = Date.now()) {
     .sort((x, y) => y.score - x.score || y.published - x.published);
 }
 
+// health[].items is the number of that feed's articles in the list actually sent (after the age
+// cut-off and re-issue collapse); itemsRead is how many the feed itself carried.
 function newsPayload() {
+  const articles = rankedNews();
   return {
-    articles: rankedNews(),
+    articles,
     lastRefresh: newsLastRefresh,
-    health: NEWS_FEEDS.map(f => ({ key: f.key, ...newsHealth.get(f.key) })),
+    health: NEWS_FEEDS.map(f => {
+      const h = newsHealth.get(f.key) || {};
+      return { key: f.key, ...h, itemsRead: h.items || 0, items: articles.filter(a => a.sourceKey === f.key).length };
+    }),
   };
 }
 
@@ -2854,7 +3148,7 @@ async function pollNewsFeed(feed) {
     const articles = parseNewsFeed(await httpGet(feed.url), feed);
     newsBySource.set(feed.key, articles);
     Object.assign(health, { status: 'OK', lastRefresh: Date.now(), items: articles.length, error: null });
-    httpLog(feed.name, `News feed loaded: ${articles.length} articles`);
+    httpLog(feed.name, `News feed loaded: ${articles.length} articles read`);
   } catch (e) {
     // Keep showing the last good copy; the tab's source line says this feed is not fresh
     const why = e.message || e.code || 'site could not be reached';
@@ -2881,7 +3175,7 @@ function startNewsPolling() {
 app.post('/api/news/refresh', (_req, res) => {
   const now = Date.now();
   if (now - newsManualThrottleAt < NEWS_MANUAL_REFRESH_MIN_MS) {
-    return res.status(429).json({ error: `Wait at least ${NEWS_MANUAL_REFRESH_MIN_MS / 1000} seconds between manual refreshes` });
+    return res.status(429).json({ error: THROTTLED_MESSAGE });
   }
   newsManualThrottleAt = now;
   pollNews();   // never rejects: each feed handles its own errors
@@ -3286,7 +3580,8 @@ function scheduleShutdown() {
 // --- Start server ---
 
 const server = http.createServer(app);
-wss = new WebSocketServer({ server });
+wss = new WebSocketServer({ server, maxPayload: WS_MAX_PAYLOAD_BYTES, verifyClient: ({ origin, req }) =>   // same rules as /api
+  isAllowedHost(req.headers.host) && isOwnOrigin(origin, req.headers.host, req.headers['sec-fetch-site']) });
 
 const PING_INTERVAL = 30000;
 setInterval(() => {
