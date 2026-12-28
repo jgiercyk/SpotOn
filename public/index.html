@@ -207,7 +207,7 @@
   #usSpottersLabel:hover  { color: #e6e6e6; }
   #usSpottersLabel.active { color: #7eb8f7; }
 
-  #qrzLookupGroup, #potaQrzGroup, #sotaQrzGroup, #rbnQrzGroup {
+  #qrzLookupGroup, #potaQrzGroup, #rbnQrzGroup {
     display: flex; align-items: center; gap: 6px;
   }
   .qrz-lookup-input { width: 85px !important; }
@@ -272,7 +272,6 @@
   td.source  { color: #888; font-size: 11px; font-family: Consolas, monospace; }
   td.raw     { color: #444; font-family: Consolas, monospace; max-width: 360px; overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
   td.park    { color: #88aacc; font-family: Consolas, monospace; font-size: 11px; }
-  td.summit  { color: #aaccaa; font-family: Consolas, monospace; font-size: 11px; }
   td.parkname{ color: #bfc7d5; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
   td.loc     { color: #aaa; font-size: 11px; }
   td.signal  { color: #ffcc44; font-family: Consolas, monospace; font-size: 11px; }
@@ -283,8 +282,6 @@
   td.qrz-link:hover { text-decoration: underline; }
   td.park-link { cursor: pointer; color: #88aacc !important; }
   td.park-link:hover { text-decoration: underline; }
-  td.summit-link { cursor: pointer; color: #aaccaa !important; }
-  td.summit-link:hover { text-decoration: underline; }
 
   /* Source type chips in search results */
   .src-chip {
@@ -293,7 +290,6 @@
   }
   .src-chip-spot { background: #001a33; color: #3399ff; border: 1px solid #1a4466; }
   .src-chip-pota { background: #1a2a00; color: #88cc44; border: 1px solid #3a5a1a; }
-  .src-chip-sota { background: #002a1a; color: #44ccaa; border: 1px solid #1a5a3a; }
   .src-chip-rbn  { background: #2a1a00; color: #ccaa44; border: 1px solid #5a3a1a; }
   .src-chip-se   { background: #1a001a; color: #cc88ff; border: 1px solid #5a1a5a; }
 
@@ -333,18 +329,6 @@
   #parkPopupLink:hover { text-decoration: underline; background: #111a0a; }
   #parkPopupLink.hidden { display: none; }
 
-  /* Summit popup */
-  #summitPopup {
-    position: fixed; top: 140px; left: 20px; background: #1a1a2e;
-    border: 1px solid #1a5a3a; border-radius: 8px; width: 290px; z-index: 50;
-    box-shadow: 0 4px 20px rgba(0,0,0,0.7);
-  }
-  #summitPopup.hidden { display: none; }
-  #summitPopupMsg  { padding: 10px 14px; color: #888; font-size: 12px; font-style: italic; }
-  #summitPopupBody { padding: 8px 14px 4px; }
-  #summitPopupLink { display: block; padding: 8px 14px; border-top: 1px solid #1a1a3a; color: #44ccaa; font-size: 11px; text-decoration: none; border-radius: 0 0 8px 8px; }
-  #summitPopupLink:hover { text-decoration: underline; background: #0a1a14; }
-  #summitPopupLink.hidden { display: none; }
 
   /* Dupe Check Panel */
   #dupePanel {
@@ -428,7 +412,6 @@
   }
   .source-type-badge.http { background: #001a2a; color: #22ccaa; border-color: #1a4a3a; }
   .source-type-badge.pota { background: #1a2a00; color: #88cc44; border-color: #3a5a1a; }
-  .source-type-badge.sota { background: #002a1a; color: #44ccaa; border-color: #1a5a3a; }
   .source-type-badge.rbn  { background: #2a1a00; color: #ccaa44; border-color: #5a3a1a; }
   .source-actions { display: flex; gap: 4px; flex-shrink: 0; }
   .source-actions button { padding: 3px 8px; font-size: 11px; }
@@ -540,6 +523,53 @@
   .se-date-approx { color:#cc9933; cursor:help; }
   .sep-supp { margin-top:8px; padding-top:6px; border-top:1px solid #223; font-size:11px; color:#BFC7D5; }
   .sep-supp b { color:#8090b0; font-weight:600; }
+
+  /* News tab */
+  #newsWrapper { flex: 1; overflow-y: auto; display: none; flex-direction: column; }
+  .news-list { list-style: none; margin: 0; padding: 4px 14px 10px; }
+  .news-item { display: flex; gap: 12px; padding: 9px 0; border-bottom: 1px solid #1c1c30; }
+  .news-rank { flex: 0 0 26px; text-align: right; color: #5a7aaa; font-weight: 700; font-size: 15px; padding-top: 1px; }
+  .news-body { flex: 1; min-width: 0; }
+  .news-title { color: #7eb8f7; font-weight: 600; text-decoration: none; }
+  .news-title:hover { text-decoration: underline; color: #a8d0ff; }
+  .news-title:visited { color: #9a9ae0; }
+  .news-top .news-title { font-size: 16px; }
+  .news-more .news-title { font-size: 13px; }
+  .news-more .news-item { padding: 5px 0; }
+  .news-meta { margin-top: 3px; font-size: 11px; color: #BFC7D5; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+  .news-excerpt { margin-top: 4px; font-size: 12px; color: #BFC7D5; line-height: 1.4; }
+  .news-kind { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+  .news-kind-feature  { background: #004400; color: #44ee44; }
+  .news-kind-roundup  { background: #1a1a44; color: #9c9cff; }
+  .news-kind-show     { background: #3a2a00; color: #e0b050; }
+  .news-kind-schedule { background: #262626; color: #b0b0b0; }
+  .news-kind-note     { background: #262626; color: #b0b0b0; }
+  .news-score { color: #8090b0; cursor: help; border-bottom: 1px dotted #55617a; }
+  .news-empty { padding: 14px; color: #BFC7D5; font-size: 13px; }
+  .news-sources { padding: 6px 14px 12px; font-size: 11px; color: #BFC7D5; }
+  .news-sources .news-src-bad { color: #ff7a6a; font-weight: 600; }
+  #newsFilterText { width: 180px; }
+
+  /* Contests tab */
+  #contestsWrapper { flex: 1; overflow-y: auto; display: none; flex-direction: column; }
+  .contest-table { table-layout: fixed; }
+  .contest-table th:nth-child(1) { width: 215px; }
+  .contest-table th:nth-child(3), .contest-table th:nth-child(4) { width: 150px; }
+  .contest-table th:nth-child(5), .contest-table th:nth-child(6) { width: 110px; }
+  .contest-table th:nth-child(7) { width: 80px; }
+  .contest-table th:nth-child(8) { width: 250px; }
+  .contest-table td.contest-name { color: #E6E6E6; font-weight: 600; }
+  .contest-status { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 700; }
+  .contest-status-on    { background: #004400; color: #44ee44; }
+  .contest-status-soon  { background: #1a1a44; color: #9c9cff; }
+  .contest-status-ended { background: #262626; color: #b0b0b0; }
+  .contest-when { color: #BFC7D5; }
+  .contest-rules { color: #7eb8f7; font-weight: 600; text-decoration: none; }
+  .contest-rules:hover { text-decoration: underline; color: #a8d0ff; }
+  .contest-source { padding: 8px 14px 12px; font-size: 11px; color: #BFC7D5; }
+  .contest-source a { color: #7eb8f7; }
+  .contest-source .contest-src-bad { color: #ff7a6a; font-weight: 600; }
+  #contestFilterText { width: 180px; }
 
   /* Active Nets tab */
   #netsWrapper { flex: 1; overflow-y: auto; display: none; flex-direction: column; }
@@ -697,7 +727,7 @@
   <div id="searchBarWrap">
     <label>Search All</label>
     <span class="input-x-wrap">
-      <input type="text" id="globalSearchInput" placeholder="callsign, park, summit…">
+      <input type="text" id="globalSearchInput" placeholder="callsign, park, band…">
     </span>
     <button id="btnGlobalSearch">Search</button>
   </div>
@@ -707,7 +737,6 @@
 <div id="tabBar">
   <button class="tab-btn active" data-tab="spots">Live Spots</button>
   <button class="tab-btn" data-tab="pota">POTA</button>
-  <button class="tab-btn" data-tab="sota">SOTA</button>
   <button class="tab-btn" data-tab="rbn">RBN</button>
   <button class="tab-btn" data-tab="se">Special Events</button>
   <button class="tab-btn" data-tab="colonies">13 Colonies</button>
@@ -771,34 +800,6 @@
     <button class="btn-qrz-inline" id="potaBtnQrzLookup">Lookup</button>
   </div>
   <span id="potaSpotCount" class="spot-count">0 spots</span>
-</div>
-
-<!-- SOTA filters -->
-<div id="sotaFilters" class="filter-bar" style="display:none">
-  <label>Band</label>
-  <select id="sotaFilterBand"><option value="">All Bands</option>
-    <option>160m</option><option>80m</option><option>60m</option><option>40m</option>
-    <option>30m</option><option>20m</option><option>17m</option><option>15m</option>
-    <option>12m</option><option>10m</option><option>6m</option><option>2m</option><option>70cm</option>
-  </select>
-  <label>Mode</label>
-  <select id="sotaFilterMode"><option value="">All Modes</option>
-    <option>FT8</option><option>FT4</option><option>Digital</option>
-    <option>CW</option><option>Voice</option><option>Unknown</option>
-  </select>
-  <label>Activator</label><input type="text" class="short-input" id="sotaFilterActivator" placeholder="call…">
-  <label>Summit</label><input type="text" class="short-input" id="sotaFilterSummit" placeholder="G/LD-001…">
-  <label>Assoc</label><input type="text" class="short-input" id="sotaFilterAssoc" placeholder="G…">
-  <label>Region</label><input type="text" class="short-input" id="sotaFilterRegion" placeholder="LD…">
-  <label>Search</label><input type="text" class="short-input" id="sotaFilterText" placeholder="search…">
-  <button id="sotaBtnClear">Clear</button>
-  <span class="filter-sep">|</span>
-  <div id="sotaQrzGroup" style="display:none">
-    <label>QRZ</label>
-    <input type="text" class="qrz-lookup-input" id="sotaQrzInput" placeholder="lookup…">
-    <button class="btn-qrz-inline" id="sotaBtnQrzLookup">Lookup</button>
-  </div>
-  <span id="sotaSpotCount" class="spot-count">0 spots</span>
 </div>
 
 <!-- RBN filters -->
@@ -1062,6 +1063,102 @@
 </div>
 <div id="netDetailPopup"></div>
 
+<!-- News filters -->
+<div id="newsFilters" class="filter-bar" style="display:none">
+  <label>Source</label>
+  <select id="newsFilterSource"><option value="">All Sources</option></select>
+  <label>Search</label>
+  <input type="text" id="newsFilterText" placeholder="headline, author, topic…">
+  <button id="newsBtnClear">Clear</button>
+  <button id="newsBtnRefresh">Refresh</button>
+  <span id="newsLastRefresh" class="spot-count"></span>
+</div>
+
+<!-- News tab panel -->
+<div id="newsWrapper" style="display:none">
+  <div id="newsEmpty" class="news-empty">Loading news…</div>
+  <div class="nets-section" id="newsTopSection" style="display:none">
+    <div class="nets-section-hdr" data-section="newsTopBody">
+      <span class="nets-section-title">&#9733; Top News</span>
+      <span class="nets-count" id="newsTopCount">0</span>
+      <span class="nets-toggle">&#9660;</span>
+    </div>
+    <div class="nets-section-body" id="newsTopBody"><ol class="news-list news-top" id="newsTopList"></ol></div>
+  </div>
+  <div class="nets-section" id="newsMoreSection" style="display:none">
+    <div class="nets-section-hdr" data-section="newsMoreBody">
+      <span class="nets-section-title">&#9632; More Stories, Podcasts and Roundups</span>
+      <span class="nets-count" id="newsMoreCount">0</span>
+      <span class="nets-toggle">&#9660;</span>
+    </div>
+    <div class="nets-section-body" id="newsMoreBody"><ol class="news-list news-more" id="newsMoreList"></ol></div>
+  </div>
+  <div class="news-sources" id="newsSources"></div>
+</div>
+
+<!-- Contests filters -->
+<div id="contestsFilters" class="filter-bar" style="display:none">
+  <label title="Short weekly events such as one-hour club sprints"><input type="checkbox" id="contestHideWeekly"> Hide weekly mini-contests</label>
+  <label>Search</label>
+  <input type="text" id="contestFilterText" placeholder="contest name, mode…">
+  <button id="contestBtnClear">Clear</button>
+  <span id="contestCount" class="spot-count"></span>
+</div>
+
+<!-- Contests tab panel -->
+<div id="contestsWrapper" style="display:none">
+  <div id="contestEmpty" class="news-empty">Loading contest calendar…</div>
+  <div class="nets-section" id="contestNowSection" style="display:none">
+    <div class="nets-section-hdr" data-section="contestNowBody">
+      <span class="nets-section-title">&#9679; On Now</span>
+      <span class="nets-count" id="contestNowCount">0</span>
+      <span class="nets-toggle">&#9660;</span>
+    </div>
+    <div class="nets-section-body" id="contestNowBody">
+      <table class="contest-table">
+        <thead><tr>
+          <th>Status</th><th>Contest</th><th>Starts (UTC)</th><th>Ends (UTC)</th><th>Length</th><th>Modes</th><th>Bands</th>
+          <th title="Each link opens that contest's page on WA7BNM Contest Calendar">Rules (WA7BNM Contest Calendar)</th>
+        </tr></thead>
+        <tbody id="contestNowRows"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="nets-section" id="contestSoonSection" style="display:none">
+    <div class="nets-section-hdr" data-section="contestSoonBody">
+      <span class="nets-section-title">&#9632; Coming Up This Week</span>
+      <span class="nets-count" id="contestSoonCount">0</span>
+      <span class="nets-toggle">&#9660;</span>
+    </div>
+    <div class="nets-section-body" id="contestSoonBody">
+      <table class="contest-table">
+        <thead><tr>
+          <th>Status</th><th>Contest</th><th>Starts (UTC)</th><th>Ends (UTC)</th><th>Length</th><th>Modes</th><th>Bands</th>
+          <th title="Each link opens that contest's page on WA7BNM Contest Calendar">Rules (WA7BNM Contest Calendar)</th>
+        </tr></thead>
+        <tbody id="contestSoonRows"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="nets-section" id="contestEndedSection" style="display:none">
+    <div class="nets-section-hdr" data-section="contestEndedBody">
+      <span class="nets-section-title">&#9632; Ended This Week</span>
+      <span class="nets-count" id="contestEndedCount">0</span>
+      <span class="nets-toggle">&#9654;</span>
+    </div>
+    <div class="nets-section-body collapsed" id="contestEndedBody">
+      <table class="contest-table">
+        <thead><tr>
+          <th>Status</th><th>Contest</th><th>Starts (UTC)</th><th>Ends (UTC)</th><th>Length</th><th>Modes</th><th>Bands</th>
+          <th title="Each link opens that contest's page on WA7BNM Contest Calendar">Rules (WA7BNM Contest Calendar)</th>
+        </tr></thead>
+        <tbody id="contestEndedRows"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="contest-source" id="contestSource"></div>
+</div>
+
 <!-- 13 Colonies filters -->
 <div id="coloniesFilters" class="filter-bar" style="display:none">
   <label>Band</label>
@@ -1143,27 +1240,6 @@
       <th data-pcol="spotter">Spotter</th>
     </tr></thead>
     <tbody id="potaBody"></tbody>
-  </table>
-</div>
-
-<!-- SOTA table -->
-<div id="sotaWrapper" class="table-wrapper">
-  <table id="sotaTable">
-    <thead><tr>
-      <th data-scol="time">Spot Time</th>
-      <th data-scol="age">Age</th>
-      <th data-scol="band">Band</th>
-      <th data-scol="mode">Mode</th>
-      <th data-scol="freq">Freq</th>
-      <th data-scol="activator">Activator</th>
-      <th data-scol="summit">Summit</th>
-      <th data-scol="summitName">Summit Name</th>
-      <th data-scol="association">Assoc</th>
-      <th data-scol="region">Region</th>
-      <th data-scol="comments">Comments</th>
-      <th data-scol="spotter">Spotter</th>
-    </tr></thead>
-    <tbody id="sotaBody"></tbody>
   </table>
 </div>
 
@@ -1294,17 +1370,6 @@
   <div id="parkPopupMsg"></div>
   <div id="parkPopupBody"></div>
   <a id="parkPopupLink" href="#" target="_blank" rel="noreferrer" class="hidden">View on POTA.app</a>
-</div>
-
-<!-- Summit Popup -->
-<div id="summitPopup" class="hidden">
-  <div class="qrz-popup-header">
-    <span class="qrz-popup-title" id="summitPopupRef"></span>
-    <button class="btn-popup-close" id="btnSummitPopupClose">&#x2715;</button>
-  </div>
-  <div id="summitPopupMsg"></div>
-  <div id="summitPopupBody"></div>
-  <a id="summitPopupLink" href="#" target="_blank" rel="noreferrer" class="hidden">View on SOTAwatch</a>
 </div>
 
 <!-- Dupe Mode Panel -->
@@ -1480,7 +1545,6 @@
           <option value="telnet">Telnet (DX Cluster)</option>
           <option value="http">HTTP (Spot Feed)</option>
           <option value="pota-api">POTA API</option>
-          <option value="sota-api">SOTA API</option>
           <option value="rbn-telnet">RBN Telnet</option>
           <option value="special-events-html">Special Events (ARRL)</option>
           <option value="425dx-se">Special Events (425DX)</option>
@@ -1524,6 +1588,8 @@
   // Increment when DEFAULT_SOURCES gains new entries — triggers a one-time merge into
   // existing localStorage so users automatically see new source types.
   const SOURCES_VER = 5;
+  // Source types the app no longer supports; saved sources of these types are dropped on load
+  const RETIRED_SOURCE_TYPES = ['sota-api'];
 
   const DEFAULT_TIMEZONE = 'America/New_York';
   const DEFAULT_CLOCKFMT = '12h';
@@ -1634,7 +1700,6 @@
     { name: 'WA9PIE-2',      type: 'telnet',     host: '134.122.7.227',                          port: 8000, enabled: false, isDefault: false },
     { name: 'DX Summit 100', type: 'http',       url:  'http://www.dxsummit.fi/text/dx100.html', pollSeconds: 60, enabled: true,  isDefault: false },
     { name: 'POTA Spots',    type: 'pota-api',   url:  'https://api.pota.app/spot/',              pollSeconds: 60, enabled: true,  isDefault: false },
-    { name: 'SOTA Spots',    type: 'sota-api',   url:  'https://api2.sota.org.uk/api/spots/50/all', pollSeconds: 60, enabled: true, isDefault: false },
     { name: 'RBN CW/RTTY',  type: 'rbn-telnet', host: 'telnet.reversebeacon.net',               port: 7000, enabled: false, isDefault: false },
     { name: 'RBN FT8',      type: 'rbn-telnet', host: 'telnet.reversebeacon.net',               port: 7001, enabled: false, isDefault: false },
     { name: 'ARRL Special Events', type: 'special-events-html',
@@ -1970,7 +2035,6 @@
 
   let spots        = [];
   let potaSpots    = [];
-  let sotaSpots    = [];
   let rbnSpots     = [];
   let fdSpots      = [];
   let specialEvents    = [];
@@ -1988,10 +2052,11 @@
   const TAB_DEFS = {
     spots:    'Live Spots',
     pota:     'POTA',
-    sota:     'SOTA',
     rbn:      'RBN',
     se:       'Special Events',
     nets:     'Active Nets',
+    news:     'News',
+    contests: 'Contests',
     colonies: '13 Colonies',
     fd:       'Field Day',
     search:   'Search',
@@ -2004,7 +2069,6 @@
   let currentTab       = 'spots';
   let sortState        = { col: 'time', dir: 'desc' };
   let potaSortState    = { col: null,   dir: 'desc' };
-  let sotaSortState    = { col: null,   dir: 'desc' };
   let rbnSortState     = { col: null,   dir: 'desc' };
   let colSortState     = { col: 'time', dir: 'desc' };
   let fdSortState      = { col: 'time', dir: 'desc' };
@@ -2054,7 +2118,6 @@
   // Refresh time-dependent tabs periodically (age column)
   setInterval(() => {
     if (currentTab === 'pota')  renderPotaTable();
-    if (currentTab === 'sota')  renderSotaTable();
     if (currentTab === 'rbn')   renderRbnTable();
     if (currentTab === 'fd')    renderFdSpotTable();
   }, 60000);
@@ -2072,8 +2135,6 @@
     show('tableWrapper',     tab === 'spots'    ? 'block' : 'none');
     show('potaFilters',      tab === 'pota'     ? 'flex'  : 'none');
     show('potaWrapper',      tab === 'pota'     ? 'block' : 'none');
-    show('sotaFilters',      tab === 'sota'     ? 'flex'  : 'none');
-    show('sotaWrapper',      tab === 'sota'     ? 'block' : 'none');
     show('rbnFilters',       tab === 'rbn'      ? 'flex'  : 'none');
     show('rbnControlBar',    tab === 'rbn'      ? 'block' : 'none');
     show('rbnWrapper',       tab === 'rbn'      ? 'block' : 'none');
@@ -2081,6 +2142,10 @@
     show('seWrapper',        tab === 'se'       ? 'flex'  : 'none');
     show('netsFilters',      tab === 'nets'     ? 'flex'  : 'none');
     show('netsWrapper',      tab === 'nets'     ? 'flex'  : 'none');
+    show('newsFilters',      tab === 'news'     ? 'flex'  : 'none');
+    show('newsWrapper',      tab === 'news'     ? 'flex'  : 'none');
+    show('contestsFilters',  tab === 'contests' ? 'flex'  : 'none');
+    show('contestsWrapper',  tab === 'contests' ? 'flex'  : 'none');
     show('coloniesFilters',  tab === 'colonies' ? 'flex'  : 'none');
     show('coloniesWrapper',  tab === 'colonies' ? 'flex'  : 'none');
     show('fdFilters',        tab === 'fd'       ? 'flex'  : 'none');
@@ -2089,10 +2154,11 @@
     show('consolePanel',     tab === 'console'  ? 'block' : 'none');
     if (tab === 'console')  scrollConsoleToBottom();
     if (tab === 'pota')     renderPotaTable();
-    if (tab === 'sota')     renderSotaTable();
     if (tab === 'rbn')      { renderRbnTable(); renderRbnControls(); }
     if (tab === 'se')       renderSeTable();
     if (tab === 'nets')     renderNetsTab();
+    if (tab === 'news')     renderNewsTab();
+    if (tab === 'contests') renderContestsTab();
     if (tab === 'colonies') { renderColoniesMatrix(); renderColoniesSpotTable(); }
     if (tab === 'fd')       renderFdPanel();
     if (tab === 'search')   renderSearchResults();
@@ -2184,10 +2250,15 @@
 
   function loadSources() {
     try {
-      const saved = JSON.parse(localStorage.getItem(KEY_SOURCES));
+      let saved = JSON.parse(localStorage.getItem(KEY_SOURCES));
       if (!saved || !Array.isArray(saved)) {
         localStorage.setItem(KEY_SOURCES_VER, String(SOURCES_VER));
         return structuredClone(DEFAULT_SOURCES);
+      }
+      const supported = saved.filter(s => s && !RETIRED_SOURCE_TYPES.includes(s.type));
+      if (supported.length !== saved.length) {
+        saved = supported;
+        localStorage.setItem(KEY_SOURCES, JSON.stringify(saved));
       }
       const ver = parseInt(localStorage.getItem(KEY_SOURCES_VER) || '0', 10);
       if (ver < SOURCES_VER) {
@@ -2434,12 +2505,13 @@
       if      (msg.type === 'spot')         { addSpot(msg.data); }
       else if (msg.type === 'spot_update')  { updateSpotSources(msg.data.id, msg.data.sources); }
       else if (msg.type === 'pota_refresh') { potaSpots = msg.data || []; if (currentTab === 'pota') renderPotaTable(); else document.getElementById('potaSpotCount').textContent = `${potaSpots.length} spots`; }
-      else if (msg.type === 'sota_refresh') { sotaSpots = msg.data || []; if (currentTab === 'sota') renderSotaTable(); else document.getElementById('sotaSpotCount').textContent = `${sotaSpots.length} spots`; }
       else if (msg.type === 'se_loading')          { seLoadingSources.add(msg.data.source); if (currentTab === 'se') renderSeTable(); }
       else if (msg.type === 'special_events_refresh') { seLoadingSources.clear(); handleSeRefresh(msg.data); }
       else if (msg.type === 'se_heard')            { seHeard = msg.data.heard || []; if (currentTab === 'se') renderSeHeard(); }
       else if (msg.type === 'propagation')         { propData = msg.data; renderPropBar(); }
       else if (msg.type === 'nets_refresh')        { netsData = msg.data; if (currentTab === 'nets') renderNetsTab(); updateNetsLastRefresh(); }
+      else if (msg.type === 'news_refresh')        { newsData = msg.data; if (currentTab === 'news') renderNewsTab(); }
+      else if (msg.type === 'contests_refresh')    { contestData = msg.data; if (currentTab === 'contests') renderContestsTab(); }
       else if (msg.type === 'rbn_spot')     { addRbnSpot(msg.data); }
       else if (msg.type === 'skimmer_list') { mergeSkimmerList(msg.data); }
       else if (msg.type === 'status')       { updateStatus(msg.data.status, msg.data); }
@@ -2769,64 +2841,6 @@
     tbody.textContent = ''; tbody.appendChild(frag);
   }
 
-  // --- SOTA ---
-
-  function matchesSotaFilters(s) {
-    const band  = document.getElementById('sotaFilterBand').value;
-    const mode  = document.getElementById('sotaFilterMode').value;
-    const act   = document.getElementById('sotaFilterActivator').value.trim().toLowerCase();
-    const sum   = document.getElementById('sotaFilterSummit').value.trim().toLowerCase();
-    const assoc = document.getElementById('sotaFilterAssoc').value.trim().toLowerCase();
-    const reg   = document.getElementById('sotaFilterRegion').value.trim().toLowerCase();
-    const text  = document.getElementById('sotaFilterText').value.trim().toLowerCase();
-    if (band  && s.band !== band) return false;
-    if (mode  && s.mode !== mode) return false;
-    if (act   && !s.activator.toLowerCase().includes(act)) return false;
-    if (sum   && !s.summit.toLowerCase().includes(sum)) return false;
-    if (assoc && !s.association.toLowerCase().includes(assoc)) return false;
-    if (reg   && !s.region.toLowerCase().includes(reg)) return false;
-    if (text) {
-      const h = [s.activator, s.spotter, s.freq, s.band, s.mode, s.summit, s.summitName, s.association, s.region, s.comments].join(' ').toLowerCase();
-      if (!h.includes(text)) return false;
-    }
-    return true;
-  }
-
-  function makeSotaSorted(arr) {
-    if (!sotaSortState.col || sotaSortState.col === 'age') {
-      const d = [...arr].sort((a, b) => (a.spotTime < b.spotTime ? 1 : -1));
-      return sotaSortState.col === 'age' && sotaSortState.dir === 'asc' ? d.reverse() : d;
-    }
-    return genericSort(arr, sotaSortState);
-  }
-
-  function renderSotaTable() {
-    const visible = makeSotaSorted(sotaSpots.filter(matchesSotaFilters));
-    document.getElementById('sotaSpotCount').textContent = `${visible.length} / ${sotaSpots.length} spots`;
-    const qc = (qrzEnabled || dupeEnabled) ? ' qrz-link' : '';
-    const frag = document.createDocumentFragment();
-    for (const s of visible) {
-      const tr = document.createElement('tr');
-      tr.dataset.band = s.band || ''; tr.dataset.mode = s.mode || '';
-      tr.innerHTML = `
-        <td class="time">${esc(s.time)}</td>
-        <td class="age">${esc(formatAge(s.spotTime))}</td>
-        <td class="band ${bandClass(s.band)}">${esc(s.band||'')}</td>
-        <td>${modePill(s.mode)}</td>
-        <td class="freq">${esc(s.freq)}</td>
-        <td class="call${qc}" data-qrz="${esc(s.activator)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s.activator)}"` : ''}>${esc(s.activator)}</td>
-        <td class="summit${s.summit ? ' summit-link' : ''}" data-summitref="${esc(s.summit)}"${s.summit ? ` title="View ${esc(s.summit)} on www.sota.org.uk"` : ''}>${esc(s.summit)}</td>
-        <td class="parkname" title="${esc(s.summitName)}">${esc(s.summitName)}</td>
-        <td class="loc">${esc(s.association)}</td>
-        <td class="loc">${esc(s.region)}</td>
-        <td class="comment" title="${esc(s.comments)}">${esc(s.comments)}</td>
-        <td class="spotter${qc}" data-qrz="${esc(s.spotter)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s.spotter)}"` : ''}>${esc(s.spotter)}</td>`;
-      frag.appendChild(tr);
-    }
-    const tbody = document.getElementById('sotaBody');
-    tbody.textContent = ''; tbody.appendChild(frag);
-  }
-
   // --- RBN ---
 
   function addRbnSpot(spot) {
@@ -2943,8 +2957,6 @@
 
   const handlePotaHeader = makeSortHandler(potaSortState,
     () => updateTabSortIndicators('potaTable', 'data-pcol', potaSortState), renderPotaTable, 'data-pcol');
-  const handleSotaHeader = makeSortHandler(sotaSortState,
-    () => updateTabSortIndicators('sotaTable', 'data-scol', sotaSortState), renderSotaTable, 'data-scol');
   const handleRbnHeader  = makeSortHandler(rbnSortState,
     () => updateTabSortIndicators('rbnTable',  'data-rcol', rbnSortState),  renderRbnTable,  'data-rcol');
   const handleColHeader  = makeSortHandler(colSortState,
@@ -2965,10 +2977,6 @@
     for (const s of potaSpots) {
       const h = [s.activator, s.spotter, s.freq, s.band, s.mode, s.reference, s.parkName, s.location, s.comments].join(' ').toLowerCase();
       if (h.includes(query)) searchResults.push({ _type: 'pota', _time: s.time, _age: formatAge(s.spotTime), _band: s.band, _mode: s.mode, _freq: s.freq, _call: s.activator, _info: `${s.reference} ${s.parkName}`.trim(), _comment: s.comments, _source: s.source, _qrzCall: s.activator });
-    }
-    for (const s of sotaSpots) {
-      const h = [s.activator, s.spotter, s.freq, s.band, s.mode, s.summit, s.summitName, s.association, s.comments].join(' ').toLowerCase();
-      if (h.includes(query)) searchResults.push({ _type: 'sota', _time: s.time, _age: formatAge(s.spotTime), _band: s.band, _mode: s.mode, _freq: s.freq, _call: s.activator, _info: `${s.summit} ${s.summitName}`.trim(), _comment: s.comments, _source: s.source, _qrzCall: s.activator });
     }
     for (const s of rbnSpots) {
       const h = [s.heardCall, s.skimmerCall, s.freq, s.band, s.mode].join(' ').toLowerCase();
@@ -3004,8 +3012,8 @@
     if (searchResults.length === 0) {
       const tr = document.createElement('tr');
       tr.innerHTML = `<td colspan="10" style="text-align:center;color:#555;padding:28px;font-style:italic;">
-        Type a callsign, park, summit, band, or any text into the "Search All" box above and press Enter or click Search.
-        Results from Live Spots, POTA, SOTA, and RBN will appear here.
+        Type a callsign, park, band, or any text into the "Search All" box above and press Enter or click Search.
+        Results from Live Spots, POTA, RBN, and Special Events will appear here.
       </td>`;
       frag.appendChild(tr);
     } else {
@@ -3035,10 +3043,10 @@
 
   function updateQrzState(enabled, configured) {
     qrzEnabled = enabled && configured;
-    ['qrzLookupGroup','potaQrzGroup','sotaQrzGroup','rbnQrzGroup','colQrzGroup','fdQrzGroup','seQrzGroup'].forEach(id => {
+    ['qrzLookupGroup','potaQrzGroup','rbnQrzGroup','colQrzGroup','fdQrzGroup','seQrzGroup'].forEach(id => {
       document.getElementById(id).style.display = qrzEnabled ? 'flex' : 'none';
     });
-    renderTable(); renderPotaTable(); renderSotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable(); renderSeTable();
+    renderTable(); renderPotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable(); renderSeTable();
   }
   async function initQrzStatus() {
     try { const r = await fetch('/api/qrz/status'); const { enabled, configured } = await r.json(); updateQrzState(enabled, configured); }
@@ -3099,7 +3107,6 @@
 
   function closeQrzPopup()    { document.getElementById('qrzPopup').classList.add('hidden'); }
   function closeParkPopup()   { document.getElementById('parkPopup').classList.add('hidden'); }
-  function closeSummitPopup() { document.getElementById('summitPopup').classList.add('hidden'); }
 
   function showQrzResult(call, data) {
     document.getElementById('qrzPopupCall').textContent = call;
@@ -3196,7 +3203,7 @@
         if (sel && ['24h','48h','72h','1w','ever'].includes(d.windowType)) sel.value = d.windowType;
       }
       if (dupeEnabled !== prev) {
-        renderTable(); renderPotaTable(); renderSotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable();
+        renderTable(); renderPotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable();
       }
     } catch (e) {
       console.warn('Dupe-check settings not available yet (dupe check stays off until they are):', e.message);
@@ -3326,42 +3333,6 @@
       link.href = `https://pota.app/#/park/${encodeURIComponent(ref)}`;
       link.classList.remove('hidden');
     } catch (e) { document.getElementById('parkPopupMsg').textContent = e.message; }
-  }
-
-  async function doSummitLookup(ref) {
-    if (!ref) return;
-    ref = ref.trim().toUpperCase();
-    document.getElementById('summitPopupRef').textContent    = ref;
-    document.getElementById('summitPopupMsg').textContent    = 'Loading summit info…';
-    document.getElementById('summitPopupMsg').style.display  = 'block';
-    document.getElementById('summitPopupBody').style.display = 'none';
-    document.getElementById('summitPopupLink').classList.add('hidden');
-    document.getElementById('summitPopup').classList.remove('hidden');
-    try {
-      const r = await fetch(`/api/sota/summit?ref=${encodeURIComponent(ref)}`);
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || 'Lookup failed');
-      const altM  = d.altM || d.altitude || d.elevM || '';
-      const altFt = altM ? Math.round(Number(altM) * 3.28084) : '';
-      const rows = [
-        ['Name',        d.name || d.summitName],
-        ['Altitude',    altM ? `${altM} m / ${altFt} ft` : ''],
-        ['Points',      d.points !== undefined ? `${d.points} pts${d.bonusPoints ? ` + ${d.bonusPoints} bonus` : ''}` : ''],
-        ['Association', d.associationCode],
-        ['Region',      d.regionCode],
-        ['Activations', d.activationCount !== undefined ? String(d.activationCount) : ''],
-      ].filter(([, v]) => v);
-      document.getElementById('summitPopupMsg').style.display  = 'none';
-      document.getElementById('summitPopupBody').style.display = 'block';
-      document.getElementById('summitPopupBody').innerHTML = rows.map(([l, v]) =>
-        `<div class="qrz-row"><span class="qrz-lbl">${esc(l)}</span><span class="qrz-val">${esc(String(v))}</span></div>`
-      ).join('');
-      const link = document.getElementById('summitPopupLink');
-      link.href = `https://www.sota.org.uk/Summit/${ref}`;
-      link.classList.remove('hidden');
-    } catch (e) {
-      document.getElementById('summitPopupMsg').textContent = e.message;
-    }
   }
 
   function renderRbnControls() {
@@ -4551,6 +4522,212 @@
     saveFavorites(favs);
   }
 
+  // --- News tab ---
+  // The server ranks the articles (features first, see the score tooltip); this tab only
+  // filters and draws them. Headlines link straight to the publisher's site.
+
+  const NEWS_TOP_COUNT = 8;        // features shown under Top News; the rest go under More
+  const NEWS_KIND_LABELS = { feature: 'Feature', roundup: 'Roundup', show: 'Podcast / show', schedule: 'Schedule', note: 'Note' };
+  let newsData = { articles: [], lastRefresh: 0, health: [] };
+
+  function newsAgeText(ms) {
+    const mins = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+    if (mins < 60)  return mins <= 1 ? 'just now' : `${mins} min ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours} h ago`;
+    const days = Math.floor(hours / 24);
+    return days === 1 ? 'yesterday' : `${days} days ago`;
+  }
+
+  function newsItemHtml(a, rank, withExcerpt) {
+    const url = safeUrl(a.link);
+    const title = url
+      ? `<a class="news-title" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(a.title)}</a>`
+      : `<span class="news-title">${esc(a.title)}</span>`;
+    const published = new Date(a.published);
+    return `<li class="news-item">
+      <span class="news-rank">${rank}</span>
+      <div class="news-body">
+        ${title}
+        <div class="news-meta">
+          <span class="news-kind news-kind-${esc(a.kind)}">${esc(NEWS_KIND_LABELS[a.kind] || a.kind)}</span>
+          <span>${esc(a.source)}</span>
+          ${a.author ? `<span>by ${esc(a.author)}</span>` : ''}
+          <span title="${esc(published.toUTCString())}">${esc(newsAgeText(a.published))}</span>
+          <span class="news-score" title="How this was ranked: ${esc(a.why)}">score ${esc(a.score)}</span>
+        </div>
+        ${withExcerpt && a.excerpt ? `<div class="news-excerpt">${esc(a.excerpt)}</div>` : ''}
+      </div>
+    </li>`;
+  }
+
+  function renderNewsSources() {
+    const health = newsData.health || [];
+    document.getElementById('newsSources').innerHTML = health.map(h => {
+      const role = h.role === 'primary' ? 'primary source' : 'secondary source';
+      if (h.status === 'OK')      return `<div>${esc(h.name)} (${role}): ${esc(h.items)} articles, updated ${esc(newsAgeText(h.lastRefresh))}</div>`;
+      if (h.status === 'LOADING') return `<div>${esc(h.name)} (${role}): loading…</div>`;
+      const kept = h.status === 'STALE' ? ' — showing the last copy that loaded' : '';
+      return `<div class="news-src-bad">${esc(h.name)} (${role}): NOT UPDATED — ${esc(h.error || 'unknown error')}${kept}</div>`;
+    }).join('');
+    const sel = document.getElementById('newsFilterSource');
+    if (sel.options.length !== health.length + 1) {
+      const chosen = sel.value;
+      sel.innerHTML = '<option value="">All Sources</option>' +
+        health.map(h => `<option value="${esc(h.key)}">${esc(h.name)}</option>`).join('');
+      sel.value = chosen;
+    }
+  }
+
+  function renderNewsTab() {
+    renderNewsSources();
+    const fSource = document.getElementById('newsFilterSource').value;
+    const fText   = document.getElementById('newsFilterText').value.trim().toLowerCase();
+    const shown = (newsData.articles || []).filter(a => {
+      if (fSource && a.sourceKey !== fSource) return false;
+      if (!fText) return true;
+      return [a.title, a.author, a.source, a.excerpt, (a.categories || []).join(' ')].join(' ').toLowerCase().includes(fText);
+    });
+    // Server order is best-first. Top News takes the best features; everything else follows below.
+    const top  = shown.filter(a => a.kind === 'feature').slice(0, NEWS_TOP_COUNT);
+    const more = shown.filter(a => !top.includes(a));
+
+    document.getElementById('newsTopList').innerHTML  = top.map((a, i) => newsItemHtml(a, i + 1, true)).join('');
+    document.getElementById('newsMoreList').innerHTML = more.map((a, i) => newsItemHtml(a, top.length + i + 1, false)).join('');
+    document.getElementById('newsTopCount').textContent  = top.length;
+    document.getElementById('newsMoreCount').textContent = more.length;
+    document.getElementById('newsTopSection').style.display  = top.length  ? '' : 'none';
+    document.getElementById('newsMoreSection').style.display = more.length ? '' : 'none';
+
+    const empty = document.getElementById('newsEmpty');
+    const total = (newsData.articles || []).length;
+    const stillLoading = !newsData.lastRefresh;
+    empty.style.display = shown.length ? 'none' : '';
+    empty.textContent = stillLoading ? 'Loading news…'
+      : total ? 'No articles match the filters.'
+      : 'No news could be loaded — see the source lines below for the reason.';
+
+    const last = document.getElementById('newsLastRefresh');
+    last.textContent = newsData.lastRefresh ? `${shown.length} articles · checked ${newsAgeText(newsData.lastRefresh)}` : '';
+  }
+
+  document.getElementById('newsFilterSource').addEventListener('change', renderNewsTab);
+  document.getElementById('newsFilterText').addEventListener('input', renderNewsTab);
+  document.getElementById('newsBtnClear').addEventListener('click', () => {
+    document.getElementById('newsFilterSource').value = '';
+    document.getElementById('newsFilterText').value = '';
+    renderNewsTab();
+  });
+  document.getElementById('newsBtnRefresh').addEventListener('click', () => {
+    postJson('/api/news/refresh').catch(e => alert('News refresh failed: ' + e.message));
+  });
+  document.getElementById('newsWrapper').addEventListener('click', e => { toggleSectionFromHeaderClick(e); });
+  // Keep "2 h ago" style ages honest while the tab stays open
+  setInterval(() => { if (currentTab === 'news') renderNewsTab(); }, 60000);
+
+  // --- Contests tab ---
+  // This week's contests from the WA7BNM Contest Calendar. The server sends start/end as UTC
+  // epoch milliseconds; this tab sorts them into On Now / Coming Up / Ended against the clock.
+
+  const CONTEST_DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const CONTEST_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  let contestData = { contests: [], health: { status: 'LOADING' }, siteName: '', siteUrl: '' };
+
+  // 1798761600000 -> "Fri Jan 1 0000Z"
+  function contestUtcText(ms) {
+    const d = new Date(ms);
+    const hhmm = String(d.getUTCHours()).padStart(2, '0') + String(d.getUTCMinutes()).padStart(2, '0');
+    return `${CONTEST_DAY_NAMES[d.getUTCDay()]} ${CONTEST_MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCDate()} ${hhmm}Z`;
+  }
+
+  // A span of time in plain words: "45 min", "3 h 20 min", "2 d 4 h"
+  function contestSpanText(ms) {
+    const mins = Math.max(0, Math.round(ms / 60000));
+    if (mins < 60) return `${mins} min`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return mins % 60 ? `${hours} h ${mins % 60} min` : `${hours} h`;
+    return hours % 24 ? `${Math.floor(hours / 24)} d ${hours % 24} h` : `${Math.floor(hours / 24)} d`;
+  }
+
+  function contestRowHtml(c, now) {
+    const status = now < c.start ? `<span class="contest-status contest-status-soon">STARTS IN ${esc(contestSpanText(c.start - now)).toUpperCase()}</span>`
+                 : now <= c.end  ? `<span class="contest-status contest-status-on">ON NOW — ${esc(contestSpanText(c.end - now)).toUpperCase()} LEFT</span>`
+                 :                 '<span class="contest-status contest-status-ended">ENDED</span>';
+    const local = ms => `Your local time: ${new Date(ms).toLocaleString()}`;
+    const url = safeUrl(c.url);
+    const linkTitle = `Opens this contest's page on ${contestData.siteName}: rules summary and the sponsor's full rules link`;
+    const name = url
+      ? `<a class="contest-rules" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(linkTitle)}">${esc(c.name)}</a>`
+      : esc(c.name);
+    const rules = url
+      ? `<a class="contest-rules" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(linkTitle)}">Rules &#8599;</a>`
+      : '';
+    return `<tr>
+      <td>${status}</td>
+      <td class="contest-name">${name}</td>
+      <td class="contest-when" title="${esc(local(c.start))}">${esc(contestUtcText(c.start))}</td>
+      <td class="contest-when" title="${esc(local(c.end))}">${esc(contestUtcText(c.end))}</td>
+      <td class="contest-when">${esc(contestSpanText(c.end - c.start))}</td>
+      <td title="${c.modes.length ? '' : 'Not listed in the calendar feed — see the rules'}">${c.modes.length ? esc(c.modes.join(', ')) : '—'}</td>
+      <td>${c.bands.length ? esc(c.bands.join(', ')) : '—'}</td>
+      <td>${rules}</td>
+    </tr>`;
+  }
+
+  function renderContestSource() {
+    const h = contestData.health || {};
+    const site = safeUrl(contestData.siteUrl)
+      ? `<a href="${esc(safeUrl(contestData.siteUrl))}" target="_blank" rel="noopener noreferrer">${esc(contestData.siteName)}</a>`
+      : esc(contestData.siteName || 'contest calendar');
+    let state = 'loading…';
+    if (h.status === 'OK') state = `${esc(h.items)} contests this week, updated ${esc(newsAgeText(h.lastRefresh))}`;
+    else if (h.status === 'STALE' || h.status === 'FAILED') {
+      const kept = h.status === 'STALE' ? ' — showing the last copy that loaded' : '';
+      state = `<span class="contest-src-bad">NOT UPDATED — ${esc(h.error || 'unknown error')}${kept}</span>`;
+    }
+    document.getElementById('contestSource').innerHTML = `Source: ${site} — ${state}`;
+  }
+
+  function renderContestsTab() {
+    renderContestSource();
+    const now = Date.now();
+    const hideWeekly = document.getElementById('contestHideWeekly').checked;
+    const fText = document.getElementById('contestFilterText').value.trim().toLowerCase();
+    const all = contestData.contests || [];
+    const shown = all.filter(c => {
+      if (hideWeekly && c.weekly) return false;
+      return !fText || [c.name, c.modes.join(' '), c.bands.join(' ')].join(' ').toLowerCase().includes(fText);
+    });
+    const groups = {
+      Now:   shown.filter(c => c.start <= now && now <= c.end).sort((a, b) => a.end - b.end),
+      Soon:  shown.filter(c => now < c.start),                                   // server order: soonest first
+      Ended: shown.filter(c => c.end < now).sort((a, b) => b.end - a.end),
+    };
+    for (const [id, list] of Object.entries(groups)) {
+      document.getElementById(`contest${id}Rows`).innerHTML = list.map(c => contestRowHtml(c, now)).join('');
+      document.getElementById(`contest${id}Count`).textContent = list.length;
+      document.getElementById(`contest${id}Section`).style.display = list.length ? '' : 'none';
+    }
+    const empty = document.getElementById('contestEmpty');
+    const status = (contestData.health || {}).status;
+    empty.style.display = shown.length ? 'none' : '';
+    empty.textContent = status === 'LOADING' ? 'Loading contest calendar…'
+      : all.length ? 'No contests match the filters.'
+      : 'The contest calendar could not be loaded — see the source line below for the reason.';
+    document.getElementById('contestCount').textContent = all.length ? `${shown.length} of ${all.length} contests` : '';
+  }
+
+  document.getElementById('contestHideWeekly').addEventListener('change', renderContestsTab);
+  document.getElementById('contestFilterText').addEventListener('input', renderContestsTab);
+  document.getElementById('contestBtnClear').addEventListener('click', () => {
+    document.getElementById('contestHideWeekly').checked = false;
+    document.getElementById('contestFilterText').value = '';
+    renderContestsTab();
+  });
+  document.getElementById('contestsWrapper').addEventListener('click', e => { toggleSectionFromHeaderClick(e); });
+  // Countdowns and On Now / Ended grouping follow the clock while the tab stays open
+  setInterval(() => { if (currentTab === 'contests') renderContestsTab(); }, 60000);
+
   // Section header collapse/expand (Active Nets and Special Events). Returns true when handled.
   function toggleSectionFromHeaderClick(e) {
     const hdr = e.target.closest('.nets-section-hdr');
@@ -4655,7 +4832,6 @@
     'telnet':              { label: 'Telnet',   badgeCls: '',     hasHost: true,  hasUrl: false },
     'http':                { label: 'HTTP',     badgeCls: 'http', hasHost: false, hasUrl: true  },
     'pota-api':            { label: 'POTA',     badgeCls: 'pota', hasHost: false, hasUrl: true  },
-    'sota-api':            { label: 'SOTA',     badgeCls: 'sota', hasHost: false, hasUrl: true  },
     'rbn-telnet':          { label: 'RBN',      badgeCls: 'rbn',  hasHost: true,  hasUrl: false },
     'special-events-html': { label: 'Spec Evt', badgeCls: 'se',   hasHost: false, hasUrl: true  },
     '425dx-se':            { label: '425DX SE', badgeCls: 'se',   hasHost: false, hasUrl: true  },
@@ -4874,14 +5050,6 @@
   ['potaFilterBand','potaFilterMode'].forEach(id => document.getElementById(id).addEventListener('change', renderPotaTable));
   ['potaFilterActivator','potaFilterPark','potaFilterLocation','potaFilterText'].forEach(id => document.getElementById(id).addEventListener('input', renderPotaTable));
 
-  // SOTA filters
-  document.getElementById('sotaBtnClear').addEventListener('click', () => {
-    ['sotaFilterBand','sotaFilterMode','sotaFilterActivator','sotaFilterSummit','sotaFilterAssoc','sotaFilterRegion','sotaFilterText'].forEach(id => document.getElementById(id).value = '');
-    renderSotaTable();
-  });
-  ['sotaFilterBand','sotaFilterMode'].forEach(id => document.getElementById(id).addEventListener('change', renderSotaTable));
-  ['sotaFilterActivator','sotaFilterSummit','sotaFilterAssoc','sotaFilterRegion','sotaFilterText'].forEach(id => document.getElementById(id).addEventListener('input', renderSotaTable));
-
   // RBN filters
   document.getElementById('rbnSkimmerMode').addEventListener('change', () => { updateSkimmerFilterControls(); renderRbnTable(); });
   ['rbnNearestN','rbnWithinDist','rbnRegionSel','rbnIndividualSel'].forEach(id => document.getElementById(id).addEventListener('change', renderRbnTable));
@@ -4994,15 +5162,12 @@
   // QRZ close buttons
   document.getElementById('btnQrzPopupClose').addEventListener('click', closeQrzPopup);
   document.getElementById('btnParkPopupClose').addEventListener('click', closeParkPopup);
-  document.getElementById('btnSummitPopupClose').addEventListener('click', closeSummitPopup);
 
   // Click delegation for QRZ + park + dupe-check links
   function addTableQrzListener(tbodyId) {
     document.getElementById(tbodyId).addEventListener('click', e => {
       const parkTd = e.target.closest('td[data-parkref]');
       if (parkTd && parkTd.dataset.parkref) { doParkLookup(parkTd.dataset.parkref); return; }
-      const summitTd = e.target.closest('td[data-summitref]');
-      if (summitTd && summitTd.dataset.summitref) { doSummitLookup(summitTd.dataset.summitref); return; }
       const qrzTd = e.target.closest('td[data-qrz]');
       if (!qrzTd) return;
       const row  = qrzTd.closest('tr');
@@ -5015,13 +5180,12 @@
       }
     });
   }
-  ['spotsBody','potaBody','sotaBody','rbnBody','coloniesBody','fdBody','seBody','seHeardBody','searchBody'].forEach(addTableQrzListener);
+  ['spotsBody','potaBody','rbnBody','coloniesBody','fdBody','seBody','seHeardBody','searchBody'].forEach(addTableQrzListener);
 
   // Ad hoc QRZ lookup inputs
   [
     ['qrzLookupInput',  'btnQrzLookup'],
     ['potaQrzInput',    'potaBtnQrzLookup'],
-    ['sotaQrzInput',    'sotaBtnQrzLookup'],
     ['rbnQrzInput',     'rbnBtnQrzLookup'],
     ['colQrzInput',     'colBtnQrzLookup'],
     ['fdQrzInput',      'fdBtnQrzLookup'],
@@ -5131,7 +5295,7 @@
       await postJson('/api/dupe-config', { enabled });
       dupeEnabled = enabled;
       syncDupeToggle(enabled);
-      renderTable(); renderPotaTable(); renderSotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable();
+      renderTable(); renderPotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable();
     } catch (e) {
       this.checked = !enabled; // the server did not save it: put the switch back and say why
       alert('Dupe check setting was not saved: ' + e.message);
@@ -5206,7 +5370,6 @@
       if (!document.getElementById('dupePanel').classList.contains('hidden'))    { closeDupePanel();   return; }
       if (!document.getElementById('qrzPopup').classList.contains('hidden'))    { closeQrzPopup();    return; }
       if (!document.getElementById('parkPopup').classList.contains('hidden'))   { closeParkPopup();   return; }
-      if (!document.getElementById('summitPopup').classList.contains('hidden')) { closeSummitPopup(); return; }
       closeModal();
     }
   });
@@ -5216,8 +5379,6 @@
     th.addEventListener('click', () => handleHeaderClick(th.dataset.col)));
   document.querySelectorAll('#potaTable th[data-pcol]').forEach(th =>
     th.addEventListener('click', () => handlePotaHeader(th.dataset.pcol)));
-  document.querySelectorAll('#sotaTable th[data-scol]').forEach(th =>
-    th.addEventListener('click', () => handleSotaHeader(th.dataset.scol)));
   document.querySelectorAll('#rbnTable th[data-rcol]').forEach(th =>
     th.addEventListener('click', () => handleRbnHeader(th.dataset.rcol)));
   document.querySelectorAll('#coloniesTable th[data-ccol]').forEach(th =>
@@ -5338,7 +5499,7 @@
   loadInitialSpecialEvents();
 
   // Apply resizable columns to all spot tables
-  ['spotsTable', 'potaTable', 'sotaTable', 'rbnTable', 'coloniesTable', 'fdTable', 'seTable', 'searchTable',
+  ['spotsTable', 'potaTable', 'rbnTable', 'coloniesTable', 'fdTable', 'seTable', 'searchTable',
    'netsActiveTable', 'netsUpcomingTable', 'netsFavTable', 'netsHealthTable'].forEach(id => {
     makeColsResizable(document.getElementById(id));
   });

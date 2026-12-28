@@ -7,7 +7,7 @@ Build **Spot On**, a web application that collects, normalizes, deduplicates, se
 Current goals:
 
 * Manage saved spot sources.
-* Support telnet DX Cluster, DX Summit HTTP, POTA API, SOTA API, and RBN telnet as live spot sources.
+* Support telnet DX Cluster, DX Summit HTTP, POTA API, and RBN telnet as live spot sources.
 * Support RBN skimmer filtering by proximity, region, and favorites.
 * Support 13 Colonies as a dedicated event tracking tab.
 * Support Field Day as a dedicated event tracking tab with per-band section matrices and an All-bands totals view.
@@ -24,6 +24,8 @@ Current goals:
 * Support optional QRZ XML callsign lookups.
 * Allow the user to set and persist dashboard tab order.
 * Show active amateur radio nets from NetLogger (live) and NetFinder (scheduled), with manual favorites.
+* Show ranked ham radio news (Top News) from RSS feeds, with headlines linking to the publisher.
+* Show this week's contests (on now / coming up) with a rules link for each.
 
 ---
 
@@ -36,7 +38,7 @@ When making changes:
 * Keep configuration simple and centralized.
 * Prefer clear, maintainable code over clever code.
 * Update this file when project assumptions change.
-* Follow the owner's standing engineering rules in `C:TradeAdvisoroilerplate.md` (read-only — never edit that file). How they apply here is summarized under "Engineering Rules As Applied Here".
+* Follow the owner's standing engineering rules in `C:\TradeAdvisor\boilerplate.md` (read-only — never edit that file). How they apply here is summarized under "Engineering Rules As Applied Here".
 
 Claude should learn from the current implementation and avoid repeating earlier mistakes.
 
@@ -51,7 +53,6 @@ Each source type must have its own parser:
 * Telnet DX Cluster parser
 * DX Summit HTTP parser
 * POTA API parser
-* SOTA API parser
 * RBN telnet parser
 * Special Events: separate parsers per source (ARRL HTML, VA3RJ HTML, 425 DX HTML), all run by one shared source runner
 
@@ -71,14 +72,15 @@ Local Backend (Node.js / Express)
       ├── TCP / Telnet       → DX Cluster
       ├── HTTP Polling       → DX Summit
       ├── HTTP / JSON API    → POTA
-      ├── HTTP / JSON API    → SOTA
       ├── TCP / Telnet       → RBN
       ├── HTTP Scraping      → RBN skimmer directory (HTML)
       ├── HTTP Scraping      → ARRL Special Events (HTML)
       ├── HTTP Scraping      → VA3RJ DX Calendar (HTML)
       ├── HTTP Scraping      → 425 DX News Calendar (HTML)
       ├── PowerShell / ADODB → HRD Logbook (.mdb)
-      └── HTTP Polling       → HamQSL Solar XML (propagation data)
+      ├── HTTP Polling       → HamQSL Solar XML (propagation data)
+      ├── HTTP Polling       → News RSS feeds (AmateurRadio.com, The SWLing Post)
+      └── HTTP Polling       → WA7BNM Contest Calendar (ICS calendar file)
 ```
 
 The backend is responsible for: opening telnet connections, polling HTTP/API sources, parsing each source format separately, normalizing and deduplicating spots, logging into telnet clusters, sending structured objects to the browser, performing optional QRZ XML lookups, querying HRD Logbook for dupe checks, and fetching solar propagation data (HamQSL XML, every 15 minutes).
@@ -98,9 +100,9 @@ Established by the boilerplate audit. Keep new code inside these lines.
 **One way to do each thing (server.js).**
 * `httpGet` is the only outbound HTTP function: 15 s timeout, 5 redirects, 10 MB cap, http/https only.
 * `writeFileAtomic` is the only way config files are written (temp file + rename). Save functions throw on failure and change in-memory settings only after the file is on disk; routes answer 500 with the reason — never `ok` for a save that did not happen.
-* `makeBoundedCache` for every lookup cache (QRZ, POTA park, SOTA summit): 500 entries, 12 h.
+* `makeBoundedCache` for every lookup cache (QRZ, POTA park): 500 entries, 12 h.
 * `sanitizeSource` validates every source the browser sends (name, type, host/port or http(s) URL, poll interval clamped to 30 s – 24 h) and passes on only the fields the server uses. `startSource` starts any type; `stopSource` releases any type's timers/socket.
-* Polled sources (DX Summit, POTA, SOTA, all Special Events types) share one lifecycle: `pollerFor` → `runPollLoop` → `startPolledSource`. Telnet sources (DX cluster, RBN) share `openTelnetSocket`. A stopped or restarted source can never act on its replacement (`isCurrentSource`).
+* Polled sources (DX Summit, POTA, all Special Events types) share one lifecycle: `pollerFor` → `runPollLoop` → `startPolledSource`. Telnet sources (DX cluster, RBN) share `openTelnetSocket`. A stopped or restarted source can never act on its replacement (`isCurrentSource`).
 * Tunable numbers and service URLs are named constants at the top of server.js — no new inline timeouts or URLs.
 
 **Honest state.** A feed that answers but yields no readable spots is an error, not "connected, 0 spots". When the browser loses the server the status badge says so. Skipped sources are reported in the Console tab.
@@ -121,7 +123,7 @@ Clock bar: UTC clock | Local clock | Search All [input ✕] [Search]
 
 Clock bar: UTC clock | Local clock | Solar SSN {n} | SFI {n} | A {n} | Kp {n} | X-Ray {class} | Search All [input ✕] [Search]
 
-Tabs: Live Spots | POTA | SOTA | RBN | Special Events | 13 Colonies | Field Day | Search | Console
+Tabs: Live Spots | POTA | RBN | Special Events | Active Nets | News | Contests | 13 Colonies | Field Day | Search | Console
 
 Tab order is user-configurable and persisted in localStorage. See **Tab Order** section.
 
@@ -180,7 +182,7 @@ The bar must remain compact — no height increase to the overall layout. No cli
 
 # Spot Sources
 
-Supported types for live spots: Telnet DX Cluster, HTTP feed, POTA API, SOTA API, RBN telnet.
+Supported types for live spots: Telnet DX Cluster, HTTP feed, POTA API, RBN telnet.
 
 Special Events sources are separate (see Special Events Tab section).
 
@@ -192,7 +194,6 @@ Special Events sources are separate (see Special Events Tab section).
   { "name": "WA9PIE-2",     "type": "telnet",     "host": "134.122.7.227",                           "port": 8000, "enabled": false },
   { "name": "DX Summit 100","type": "http",       "url": "http://www.dxsummit.fi/text/dx100.html",   "pollSeconds": 60, "enabled": true  },
   { "name": "POTA Spots",   "type": "pota-api",   "url": "https://api.pota.app/spot/",               "pollSeconds": 60, "enabled": true  },
-  { "name": "SOTA Spots",   "type": "sota-api",   "url": "https://api2.sota.org.uk/api/spots/50/all","pollSeconds": 60, "enabled": true  },
   { "name": "RBN CW/RTTY",  "type": "rbn-telnet", "host": "telnet.reversebeacon.net",                "port": 7000, "enabled": false },
   { "name": "RBN FT8",      "type": "rbn-telnet", "host": "telnet.reversebeacon.net",                "port": 7001, "enabled": false }
 ]
@@ -204,7 +205,7 @@ RBN is disabled by default (high volume) and does not auto-start on Connect. Ope
 
 # Connection Behavior
 
-On Connect: start each enabled non-RBN source. Telnet DX Clusters log in and issue `sh/dx 100`. DX Summit, POTA, SOTA poll at configured intervals. RBN started manually from its tab; pressing Connect leaves a running RBN feed alone (Disconnect stops everything). A source the server rejects (bad host, bad URL) is skipped and named in the Console tab. All sources deduplicate general spots; POTA/SOTA/RBN are not deduplicated against cluster data.
+On Connect: start each enabled non-RBN source. Telnet DX Clusters log in and issue `sh/dx 100`. DX Summit and POTA poll at configured intervals. RBN started manually from its tab; pressing Connect leaves a running RBN feed alone (Disconnect stops everything). A source the server rejects (bad host, bad URL) is skipped and named in the Console tab. All sources deduplicate general spots; POTA/RBN are not deduplicated against cluster data.
 
 Connection status colors: Gray=Disconnected, Yellow=Connecting, Green=Connected, Orange=Partial, Red=Error.
 
@@ -217,11 +218,6 @@ Connection status colors: Gray=Disconnected, Yellow=Connecting, Green=Connected,
 
 ## POTA Spot
 `activator, frequency, band, mode, park, parkName, location, spotTime, spotAge, comments, spotter, source, rawJson`
-
-## SOTA Spot
-`activator, frequency, band, mode, summit, summitName, association, region, location, spotTime, spotAge, comments, spotter, source, rawJson`
-
-**SOTA API:** `summitCode` is bare (e.g. `BW-348`). Full ref = `associationCode + "/" + summitCode`. `summitDetails` is a plain string.
 
 ## RBN Spot
 `heardCall, frequency, band, mode, signalDb, speed, skimmerCall, skimmerGrid, spotTime, spotAge, source, rawLine`
@@ -237,7 +233,7 @@ See **Special Events Tab → Normalized Event Object** (single definition, kept 
 # Deduplication
 
 ## Live Spots
-Likely duplicate: same DX Call + same Spotter + frequency within 0.5 kHz + time within 10 minutes. On match: merge `sources[]`, preserve `rawLines[]`, show one row. POTA, SOTA, and RBN are never deduplicated against cluster data.
+Likely duplicate: same DX Call + same Spotter + frequency within 0.5 kHz + time within 10 minutes. On match: merge `sources[]`, preserve `rawLines[]`, show one row. POTA and RBN are never deduplicated against cluster data.
 
 ## Special Events
 Two records are the same event when the **callsign matches and the date ranges overlap** (a record with no usable dates matches any range). The highest-confidence record wins and keeps its own details; each lower-confidence duplicate is folded in: its source name goes into `sources[]`, its URL into `sourceUrls[]`, frequencies/bands/callSigns are unioned, blank fields (website, QSL, dates) are filled, and its description is kept as a `supplemental[]` note shown in the detail popup. Same callsign on non-overlapping dates (e.g. a club's monthly K3S activations) stays as separate events. Never show the same callsign/event twice.
@@ -287,8 +283,6 @@ Voice sub-bands: 1840–2000, 3600–4000, 5330–5405, 7125–7300, 14150–143
 **Live Spots:** Band, Mode, Source, Freeform Search, US Spotters Only (K/N/W/A prefix).
 
 **POTA:** Band, Mode, Activator, Park, Location, Freeform Search.
-
-**SOTA:** Band, Mode, Activator, Summit, Association, Region, Freeform Search.
 
 **RBN:** Two layers:
 1. Skimmer filter: All Skimmers, Nearest (5/10/25), Within Distance (100/250/500/1000 mi), Region, Favorites, Individual.
@@ -673,9 +667,11 @@ Each tab has a stable internal ID (`TAB_DEFS` in index.html) distinct from its v
 |---|---|
 | spots | Live Spots |
 | pota | POTA |
-| sota | SOTA |
 | rbn | RBN |
 | se | Special Events |
+| nets | Active Nets |
+| news | News |
+| contests | Contests |
 | colonies | 13 Colonies |
 | fd | Field Day |
 | search | Search |
@@ -690,7 +686,7 @@ On startup:
 
 Tab bar is rebuilt dynamically by `renderTabBar()` — do not add static event listeners to individual tab buttons. The tab bar uses a single delegated click listener on `#tabBar` for switching; drag handlers are attached directly inside `renderTabBar()`. Tab buttons use `cursor: default` — the draggable attribute would otherwise produce an open-hand cursor, so `cursor: default` is set explicitly on `.tab-btn` and overrides it. Only `.tab-btn.dragging` uses `cursor: grabbing`.
 
-Default order: spots → pota → sota → rbn → se → colonies → fd → search → console.
+Default order: spots → pota → rbn → se → nets → news → contests → colonies → fd → search → console.
 
 ## Drag-and-Drop Reordering
 
@@ -706,7 +702,7 @@ Tabs are reordered by dragging directly in the tab bar. There is no separate Lay
 
 # Search All Sources
 
-Global search from toolbar and Search tab. Searches Live Spots, POTA, SOTA, RBN, Special Events (and QRZ cache). Supports callsign, park ref, summit ref, frequency, band, mode, spotter/skimmer, freeform text.
+Global search from toolbar and Search tab. Searches Live Spots, POTA, RBN, Special Events (and QRZ cache). Supports callsign, park ref, frequency, band, mode, spotter/skimmer, freeform text.
 
 ---
 
@@ -745,15 +741,15 @@ Must tolerate variable spacing, missing comments, and formatting differences. Ma
 All items below are implemented in the working prototype:
 
 1. Loads and manages saved spot sources (add/edit/delete/enable/disable).
-2. Supports telnet, HTTP, POTA API, SOTA API, and RBN telnet source types.
-3. IK4PKL, DX Summit, POTA, and SOTA enabled by default.
+2. Supports telnet, HTTP, POTA API, and RBN telnet source types.
+3. IK4PKL, DX Summit, and POTA enabled by default.
 4. RBN available but disabled by default; started manually from RBN tab.
 5. Connects to enabled sources on Connect; polls HTTP/API sources at configured intervals.
 6. Each source parsed independently with its own parser.
 7. General spots deduplicated across sources.
 8. Live Spots table: sortable, Band/Mode/Source/Freeform/US-only filters, time-desc default.
 9. POTA tab: sortable, Band/Mode/Activator/Park/Location/Freeform filters.
-10. SOTA tab: sortable, Band/Mode/Activator/Summit/Association/Region/Freeform filters.
+10. (SOTA tab removed — see "SOTA Removed".)
 11. RBN tab: two-layer filtering (skimmer filter + row filters); Start/Stop buttons in dedicated control bar independent of filter layout.
 12. Global Search All Sources from toolbar and Search tab.
 13. 13 Colonies tab with 16 stations, worked matrix, spot forwarding, and localStorage persistence.
@@ -769,7 +765,7 @@ All items below are implemented in the working prototype:
 23. Drag-and-drop tab reordering: tabs draggable directly in the tab bar; order persisted in localStorage; tab bar rebuilt dynamically on startup and after each drop.
 24. Propagation metrics: SSN, SFI, A-index, Kp, X-Ray from HamQSL XML (polled every 15 min). Inline in clock bar. Severity color classes. Per-metric hover tooltips with operator-friendly explanations and current value.
 25. Special Events rows are clickable: clicking a row opens a detail popup with full event info (dates, location, frequencies, QSL, website, description). Popup closes on outside click or ✕. Links and QRZ callsigns are excluded from popup trigger.
-26. Resizable columns: all spot tables (Live Spots, POTA, SOTA, RBN, 13 Colonies, Field Day, Special Events, Search) use table-layout:fixed after init; drag handles on each column header allow user resizing. Cells clip with text-overflow:ellipsis. Default widths scaled to fit viewport width.
+26. Resizable columns: all spot tables (Live Spots, POTA, RBN, 13 Colonies, Field Day, Special Events, Search) use table-layout:fixed after init; drag handles on each column header allow user resizing. Cells clip with text-overflow:ellipsis. Default widths scaled to fit viewport width.
 
 27. Active Nets tab (ID: `nets`, label: `Active Nets`): NetLogger HTML scraping (every 15 min, with www/non-www fallback) + NetFinder HTML scraping (every 15 min). Common normalized net object. Merge/dedup by name+freq. 4 sections: Active Now (ACTIVE + HAPPENING_NOW combined, same green badge), Coming Soon, Favorites, Source Health. Sections hidden when empty (no headers shown for empty tables). Filter bar (status/band/mode/text/fav-only). Row click or name click → detail popup. "Spots" action (row button and popup button) searches live spot cache by freq ±3 kHz + net name, switches to Search tab. Popup has its own delegated click handler since it lives outside #netsWrapper. Favorites stored in `nets-config.json` via POST /api/nets/favorites. Section headers collapse/expand. Source health table with per-source status. Both sources fault-tolerant with stale cache fallback. Tab buttons use default cursor (not pointer).
 
@@ -797,11 +793,71 @@ Tab ID: `nets`. Label: `Active Nets`. Participates in custom tab ordering.
 
 **Parsers are HTML scrapers** — if site layouts change, parser may return 0 nets. Console tab shows `[nets]` log lines for diagnosis.
 
+## News Tab
+
+Tab ID: `news`. Label: `News`. Participates in custom tab ordering. Not tied to Connect: the backend fetches the feeds at startup and every 30 minutes (`NEWS_POLL_MS`), and sends the cached list to new WS clients.
+
+**Sources** (`NEWS_FEEDS` in server.js — add a feed there, nothing else is needed):
+
+| Role | Source | Feed |
+|---|---|---|
+| primary | AmateurRadio.com | `https://www.amateurradio.com/feed/` |
+| secondary | The SWLing Post | `https://swling.com/blog/feed/` |
+
+Both are standard RSS 2.0 (WordPress) and share one reader, `parseNewsFeed()`. Only the headline, author, date, categories, comment count and a short plain-text excerpt (220 chars) are kept; the article is read on the publisher's site. Every headline is a link straight to the publisher (new browser tab, `safeUrl()`).
+
+**Article kind** (`newsKind()`): everything is a `feature` unless it is recognizably routine — `show` (podcast / video episodes: "podcast", "episode", AmateurLogic, Ham College), `roundup` (Amateur Radio Weekly, "Radio Waves:"), `schedule` (broadcast schedules, "(Version N)" re-issues, category "Schedules and Frequencies"), `note` (holiday greetings).
+
+**Ranking** (`scoreNewsArticle()`, all weights are named `NEWS_*` constants):
+
+| Part | Points |
+|---|---|
+| Kind | feature 40, roundup 15, show 10, schedule 5, note 0 |
+| Source | primary 30, secondary 10 |
+| Ham radio topics | 5 per topic named in the headline, 2 if only in categories/excerpt, max 20 (`NEWS_TOPIC_RES`) |
+| Reader comments | 1 each, max 10 (only feeds that publish a count) |
+| Age | −2 per day, at most −40; articles older than 30 days are dropped |
+
+Scores are recomputed every time the list is sent, so age is always current. Each article carries `why`, the plain-text breakdown, shown as the tooltip on its score — the ranking is never a black box. A re-issued post ("… (Version 2.0)") replaces its earlier editions.
+
+**Tab UI:** filter bar (Source, Search, Clear, Refresh — manual refresh throttled to one per 60 s) → **Top News** (the 8 best-ranked features, with excerpt) → **More Stories, Podcasts and Roundups** (everything else, best first, compact) → one status line per source.
+
+**Honest state:** a feed that fails keeps its last good copy and is flagged in red on its source line (`STALE`; `FAILED` when it never loaded) with the reason. A page that is not a readable feed is a failure, not an empty list.
+
+- WS message `news_refresh` `{ articles, lastRefresh, health }`
+- `POST /api/news/refresh` — `{ status: 'refreshing' }` or 429
+
+## Contests Tab
+
+Tab ID: `contests`. Label: `Contests`. Participates in custom tab ordering. Not tied to Connect: fetched at startup and every 6 hours (`CONTEST_POLL_MS`); cached list sent to new WS clients.
+
+**Source: WA7BNM Contest Calendar**, its calendar-file (ICS) feed `https://www.contestcalendar.com/weeklycontcustom.php` (the iCal icon on the site's 8-day page). It covers the current 8-day contest week.
+
+**Terms of use — read before changing anything here** (`https://www.contestcalendar.com/terms.php`, revision 2025-03-07):
+* The ICS feed may be loaded into a calendar application for personal use. That is the only thing this app fetches.
+* Automated access to the site's web pages is prohibited. **Never scrape the per-contest detail pages** (for example to pull out the sponsor's rules address) and never fetch other calendar pages. Direct data access (XML/JSON) needs a written agreement with the site owner.
+* Links into the site must be labeled "WA7BNM Contest Calendar" — the Rules column header and the source line do this; keep them.
+
+**Rules link:** each contest's Rules link opens that contest's page on WA7BNM Contest Calendar (the `URL` field of its calendar entry), which shows the rules summary and the sponsor's full-rules link. Only `https://www.contestcalendar.com/` addresses are accepted; anything else falls back to the site's home page.
+
+**Parsing** (`parseContestCalendar()`): unfold continuation lines, one contest per `VEVENT`. `DTSTART`/`DTEND` must be UTC stamps (`YYYYMMDDTHHMMSSZ`) — an entry without them is counted unreadable, never guessed. Hashtags in `DESCRIPTION` give modes (`#cw #ssb #dig #rtty`), bands (`#hf #vhf`) and `#wkly` (weekly mini-contest). The mode tags are incomplete (some contests list none), so the tab shows "—" and does **not** offer a mode filter that would wrongly hide contests. Tags `#qrp` and `#sb` are not shown: their meaning is not documented.
+
+**Contest object:** `{ id, name, start, end, modes[], bands[], weekly, url }` — `start`/`end` are UTC epoch ms.
+
+**Tab UI:** filter bar (Hide weekly mini-contests, Search, Clear) → **On Now** (soonest to end first, with time left) → **Coming Up This Week** (soonest first, with countdown) → **Ended This Week** (collapsed) → source line. Times are shown in UTC; hovering a time shows the PC's local time. Grouping and countdowns are computed in the browser against the clock and refresh every minute.
+
+**Honest state:** a failed fetch keeps the last good calendar and flags the source line in red (`STALE` / `FAILED`) with the reason. A page that is not a calendar, or a calendar with no readable entries, is a failure.
+
+- WS message `contests_refresh` `{ contests, health, siteName, siteUrl }`
+- No manual refresh endpoint (the site asks not to be loaded unnecessarily).
+
+## SOTA Removed
+
+The SOTA tab, the `sota-api` source type, its parser and the summit lookup were removed (2026-12-28). SOTA withdrew the public spots endpoint; its replacement requires registration with the SOTA Management Team and prior approval for AI-written software. Saved `sota-api` sources are dropped from browser storage on load (`RETIRED_SOURCE_TYPES`). Do not re-add SOTA without the owner having obtained that approval.
+
 ## Next Milestone
 
 Items not yet implemented:
-
-* **SOTA spots feed is withdrawn.** `https://api2.sota.org.uk/api/spots/50/all` now returns a single "This API endpoint is deprecated" placeholder (seen 2026-12-27), so the SOTA source reports an error. Replacement needs the owner's go-ahead: read `https://api-db2.sota.org.uk/docs` and its terms of service first.
 
 * 1x1 callsign DB validation adapter (non-fatal if impractical).
 * HRD worked status integrated into Special Events tab.

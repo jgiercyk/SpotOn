@@ -57,7 +57,6 @@ const CALLSIGN_RE = /^[A-Z0-9][A-Z0-9\/\-]{1,19}$/;
 const QRZ_XML_URL       = 'https://xmldata.qrz.com/xml/current/';
 const QRZ_AGENT         = 'dxspots-1.0';
 const POTA_PARK_URL     = 'https://api.pota.app/park/';
-const SOTA_SUMMIT_URL   = 'https://api2.sota.org.uk/api/summits/';
 const HAMQSL_SOLAR_URL  = 'https://www.hamqsl.com/solarxml.php';
 const NETLOGGER_URLS    = ['https://www.netlogger.org/', 'https://netlogger.org/'];
 const NETFINDER_URL     = 'https://netfinder.radio/';
@@ -70,6 +69,47 @@ const NETFINDER_START_DELAY_MS = 5000;
 const NET_FAVORITES_MAX        = 200;
 const NET_FAVORITE_FIELD_MAX   = 200;
 const NET_FAVORITE_FIELDS      = ['name', 'frequency', 'band', 'mode', 'schedule', 'notes'];
+
+// Ham Radio News: feeds and ranking. "primary" outranks "secondary"; a feature outranks routine items.
+const NEWS_FEEDS = [
+  { key: 'amateurradio', name: 'AmateurRadio.com', url: 'https://www.amateurradio.com/feed/', role: 'primary' },
+  { key: 'swling',       name: 'The SWLing Post',  url: 'https://swling.com/blog/feed/',      role: 'secondary' },
+];
+const NEWS_POLL_MS               = 30 * 60 * 1000;
+const NEWS_MANUAL_REFRESH_MIN_MS = 60000;
+const NEWS_MAX_AGE_DAYS          = 30;          // older articles are not news any more
+const NEWS_EXCERPT_MAX_CHARS     = 220;
+const NEWS_MAX_CATEGORIES        = 12;
+const NEWS_KIND_LABELS = { feature: 'Feature', roundup: 'Roundup', show: 'Podcast / show', schedule: 'Schedule', note: 'Note' };
+const NEWS_KIND_POINTS = { feature: 40, roundup: 15, show: 10, schedule: 5, note: 0 };
+const NEWS_ROLE_POINTS = { primary: 30, secondary: 10 };
+const NEWS_TOPIC_TITLE_POINTS = 5;              // a ham radio topic named in the headline
+const NEWS_TOPIC_BODY_POINTS  = 2;              // ... or only in the categories / excerpt
+const NEWS_TOPIC_MAX_POINTS   = 20;
+const NEWS_COMMENT_MAX_POINTS = 10;             // one point per reader comment, up to this
+const NEWS_AGE_POINTS_PER_DAY = 2;
+const NEWS_AGE_MAX_POINTS     = 40;            // age can sink an article this far, no further
+const NEWS_SHOW_RE     = /\b(podcast|episode)\b|^AmateurLogic\b|^Ham College\b/i;
+const NEWS_ROUNDUP_RE  = /^Amateur Radio Weekly\b|^Radio Waves:/i;
+const NEWS_SCHEDULE_RE = /\bschedules?\b|\bprogrammes on shortwave\b|\(version [\d.]+\)/i;
+const NEWS_SCHEDULE_CATEGORY_RE = /schedules and frequencies/i;
+const NEWS_GREETING_RE = /^(merry christmas|happy new year|happy holidays|season'?s greetings)\b/i;
+const NEWS_TOPIC_RES = [
+  /\bamateur radio\b/i, /\bham(s| radio)?\b/i, /\bARRL\b/, /\bFCC\b/, /\blicen[sc]/i, /\bSOTA\b/, /\bPOTA\b/,
+  /\bQRP\b/, /\bDX(ing|pedition)?\b/, /\bcontest/i, /\bantennas?\b/i, /\btransceivers?\b/i, /\bFT[84]\b/,
+  /\bCW\b/, /\bHF\b/, /\bVHF\b/, /\brepeaters?\b/i, /\bemcomm\b|\bemergency communications\b/i,
+  /\bsatellites?\b/i, /\bpropagation\b/i, /\bsolar\b/i, /\bfield day\b/i,
+];
+
+// Contest calendar: the WA7BNM Contest Calendar's own calendar-file (ICS) feed, which its terms of use
+// allow for loading into a calendar application for personal use. Do NOT fetch its web pages
+// (per-contest detail pages included) — automated access to those is prohibited by the same terms.
+const CONTEST_ICS_URL   = 'https://www.contestcalendar.com/weeklycontcustom.php';
+const CONTEST_SITE_URL  = 'https://www.contestcalendar.com/';
+const CONTEST_SITE_NAME = 'WA7BNM Contest Calendar';
+const CONTEST_POLL_MS   = 6 * HOUR_MS;
+const CONTEST_LINK_RE   = /^https:\/\/www\.contestcalendar\.com\//i;
+const CONTEST_MODE_TAGS = { cw: 'CW', ssb: 'SSB', dig: 'Digital', rtty: 'RTTY' };
 
 // DX Spider sh/dx history appends " DD Mon" after the time; make that optional
 const RE_LIVE     = /^DX de ([\w\d/\-]+):\s+([\d.]+)\s+([\w\d/\-]+)\s+(.*?)\s+(\d{4}Z)(?:\s+(\d{1,2})\s+([A-Za-z]{3}))?\s*$/;
@@ -794,40 +834,9 @@ function parsePotaSpot(raw, srcName) {
   };
 }
 
-// --- SOTA API source ---
-
-function parseSotaSpot(raw, srcName) {
-  const freqMhz = parseFloat(raw.frequency);
-  if (isNaN(freqMhz) || freqMhz <= 0) return null;
-  const freqKhz     = String((freqMhz * 1000).toFixed(1));
-  const rawTime     = String(raw.timeStamp || raw.timestamp || '');
-  const summitShort = String(raw.summitCode || '').trim();
-  const assoc       = String(raw.associationCode || '').trim();
-  // summitDetails is a plain string like "Gehrenberg, 754m, 8 points"
-  const summitDetailsStr = typeof raw.summitDetails === 'string' ? raw.summitDetails : '';
-  return {
-    spotId:      raw.id,
-    activator:   String(raw.activatorCallsign || raw.callsign || '').trim(),
-    spotter:     String(raw.callsign || '').trim(),
-    frequency:   raw.frequency || '',
-    freq:        freqKhz,
-    band:        freqToBand(freqKhz),
-    mode:        detectMode(raw.mode || raw.comments || '', freqKhz),
-    summit:      assoc && summitShort ? `${assoc}/${summitShort}` : summitShort,
-    summitName:  String(raw.summitName || summitDetailsStr.split(',')[0] || '').trim(),
-    association: assoc,
-    region:      String(raw.regionCode || '').trim(),
-    spotTime:    rawTime,
-    ...utcStamps(parseUtcTimestamp(rawTime)),
-    comments:    String(raw.comments || '').trim(),
-    source:      srcName,
-  };
-}
-
-// POTA and SOTA are both "JSON array of spots" APIs; only the row parser and message differ
+// "JSON array of spots" APIs: one entry per source type (row parser + the message its spots go out as)
 const JSON_SPOT_APIS = {
   'pota-api': { label: 'POTA', parse: parsePotaSpot, message: 'pota_refresh' },
-  'sota-api': { label: 'SOTA', parse: parseSotaSpot, message: 'sota_refresh' },
 };
 
 async function pollJsonSpotSource(srcName) {
@@ -1959,7 +1968,7 @@ app.get('/api/qrz/lookup', async (req, res) => {
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// Park / summit detail lookups: validate the reference, fetch once, remember the answer
+// Park detail lookups: validate the reference, fetch once, remember the answer
 function referenceLookupRoute(route, refPattern, urlFor) {
   const cache = makeBoundedCache(LOOKUP_CACHE_MAX_ENTRIES, LOOKUP_CACHE_TTL_MS);
   app.get(route, async (req, res) => {
@@ -1978,9 +1987,8 @@ function referenceLookupRoute(route, refPattern, urlFor) {
   });
 }
 
-// POTA reference: PROGRAM-NUMBER, e.g. US-1234.  SOTA: ASSOCIATION/REGION-NUMBER, e.g. W4/TN-001
+// POTA reference: PROGRAM-NUMBER, e.g. US-1234
 referenceLookupRoute('/api/pota/park',   /^[A-Z0-9]{1,6}-[A-Z0-9]{1,8}$/,  ref => `${POTA_PARK_URL}${encodeURIComponent(ref)}`);
-referenceLookupRoute('/api/sota/summit', /^[A-Z0-9]+\/[A-Z0-9\-]+$/,       ref => `${SOTA_SUMMIT_URL}${ref}`);
 
 app.get('/api/dupe-config', (_req, res) => {
   const { enabled, mdbPath, windowType, customValue, customUnit } = dupeConfig;
@@ -2664,6 +2672,259 @@ app.post('/api/nets/refresh', (_req, res) => {
   res.json({ status: 'refreshing' });
 });
 
+// --- Ham Radio News (RSS feeds, ranked into Top News) ---
+// Fetched at startup and every NEWS_POLL_MS (not tied to Connect). Each feed is parsed by the
+// shared RSS reader, every article is classified (feature or routine item) and scored, and the
+// ranked list is sent to the browser as WS `news_refresh`. Only headline, short excerpt and the
+// link back to the publisher are kept — the article itself is read on the publisher's site.
+
+const newsBySource = new Map();   // feed key -> article[] (last good copy)
+const newsHealth   = new Map();   // feed key -> { name, role, status, lastRefresh, items, error }
+let newsLastRefresh = 0;
+let newsManualThrottleAt = 0;
+
+const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '…',
+                         ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”' };
+
+function decodeEntities(s) {
+  return String(s || '')
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(Number(n) <= 0x10FFFF ? Number(n) : 0xFFFD))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCodePoint(parseInt(h, 16) <= 0x10FFFF ? parseInt(h, 16) : 0xFFFD))
+    .replace(/&([a-z]+);/gi, (m, name) => NAMED_ENTITIES[name.toLowerCase()] ?? m);
+}
+
+// Text of one RSS element as plain text. Feeds carry text either inside CDATA (literal HTML)
+// or entity-escaped; both end up as readable text with no markup.
+function rssText(raw) {
+  if (!raw) return '';
+  const cdata = /^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/.exec(raw);
+  const html  = cdata ? cdata[1] : decodeEntities(raw);
+  return decodeEntities(stripHtml(html));
+}
+
+function rssTag(itemXml, tag) {
+  const m = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i').exec(itemXml);
+  return m ? m[1] : '';
+}
+
+function rssTagAll(itemXml, tag) {
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'gi');
+  return [...itemXml.matchAll(re)].map(m => m[1]);
+}
+
+// Feed excerpts end with WordPress boilerplate ("[…]", "The post X appeared first on Y.")
+function newsExcerpt(text) {
+  let t = text.replace(/\s*The post .{0,200}? appeared first on .{0,120}$/i, '')
+              .replace(/\s*\[(?:…|\.\.\.)\]\s*$/, '').trim();
+  if (t.length > NEWS_EXCERPT_MAX_CHARS) {
+    t = t.slice(0, NEWS_EXCERPT_MAX_CHARS).replace(/\s+\S*$/, '') + '…';
+  }
+  return t;
+}
+
+// What kind of article this is. Everything that is not a recognizably routine item is a feature.
+function newsKind(title, categories) {
+  const cats = categories.join(' | ');
+  if (NEWS_GREETING_RE.test(title))                            return 'note';
+  if (NEWS_SHOW_RE.test(title))                                return 'show';
+  if (NEWS_ROUNDUP_RE.test(title))                             return 'roundup';
+  if (NEWS_SCHEDULE_RE.test(title) || NEWS_SCHEDULE_CATEGORY_RE.test(cats)) return 'schedule';
+  return 'feature';
+}
+
+// One RSS feed -> article[] (unscored). Throws when the page is not a readable feed.
+function parseNewsFeed(xml, feed) {
+  const chunks = xml.split(/<item[\s>]/i).slice(1);
+  const articles = [];
+  for (const chunk of chunks) {
+    const itemXml = chunk.split(/<\/item>/i)[0];
+    const title = rssText(rssTag(itemXml, 'title'));
+    const link  = rssText(rssTag(itemXml, 'link'));
+    const published = Date.parse(rssText(rssTag(itemXml, 'pubDate')));
+    if (!title || !/^https?:\/\//i.test(link) || !Number.isFinite(published)) continue;
+    const categories = [...new Set(rssTagAll(itemXml, 'category').map(rssText).filter(Boolean))];
+    const comments = parseInt(rssText(rssTag(itemXml, 'slash:comments')), 10);
+    articles.push({
+      id: `${feed.key}|${link}`,
+      sourceKey: feed.key, source: feed.name, role: feed.role,
+      title, link, published,
+      author: rssText(rssTag(itemXml, 'dc:creator')),
+      categories: categories.slice(0, NEWS_MAX_CATEGORIES),
+      comments: Number.isFinite(comments) ? comments : 0,
+      excerpt: newsExcerpt(rssText(rssTag(itemXml, 'description'))),
+      kind: newsKind(title, categories),
+    });
+  }
+  if (!articles.length) {
+    throw new Error(chunks.length ? `feed has ${chunks.length} entries but none were readable` : 'page is not a readable news feed');
+  }
+  return articles;
+}
+
+// Score one article. Returns { score, why } — `why` is the breakdown shown as a tooltip.
+function scoreNewsArticle(a, now) {
+  const parts = [];
+  const add = (label, pts) => { if (pts) parts.push(`${label} ${pts > 0 ? '+' : '−'}${Math.abs(pts)}`); return pts; };
+  let score = 0;
+  score += add(NEWS_KIND_LABELS[a.kind], NEWS_KIND_POINTS[a.kind]);
+  score += add(a.source, NEWS_ROLE_POINTS[a.role]);
+
+  const rest = `${a.categories.join(' | ')} | ${a.excerpt}`;
+  let topic = 0;
+  for (const re of NEWS_TOPIC_RES) {
+    if (re.test(a.title)) topic += NEWS_TOPIC_TITLE_POINTS;
+    else if (re.test(rest)) topic += NEWS_TOPIC_BODY_POINTS;
+  }
+  score += add('ham radio topics', Math.min(topic, NEWS_TOPIC_MAX_POINTS));
+  score += add('reader comments', Math.min(a.comments, NEWS_COMMENT_MAX_POINTS));
+
+  const days = Math.max(0, (now - a.published) / DAY_MS);
+  const agePenalty = Math.min(Math.round(days * NEWS_AGE_POINTS_PER_DAY), NEWS_AGE_MAX_POINTS);
+  score += add(days < 1 ? 'age (today)' : `age (${Math.floor(days)} d)`, -agePenalty);
+  return { score, why: parts.join(' · ') };
+}
+
+// Every cached article, newest window only, re-posts collapsed, ranked best first.
+function rankedNews(now = Date.now()) {
+  const byTitle = new Map();
+  for (const list of newsBySource.values()) {
+    for (const a of list) {
+      if (now - a.published > NEWS_MAX_AGE_DAYS * DAY_MS) continue;
+      // A re-issued post ("... (Version 2.0)") replaces its earlier editions
+      const key = `${a.sourceKey}|${a.title.toLowerCase().replace(/\(version [\d.]+\)/g, '').replace(/\s+/g, ' ').trim()}`;
+      const seen = byTitle.get(key);
+      if (!seen || a.published > seen.published) byTitle.set(key, a);
+    }
+  }
+  return [...byTitle.values()]
+    .map(a => ({ ...a, ...scoreNewsArticle(a, now) }))
+    .sort((x, y) => y.score - x.score || y.published - x.published);
+}
+
+function newsPayload() {
+  return {
+    articles: rankedNews(),
+    lastRefresh: newsLastRefresh,
+    health: NEWS_FEEDS.map(f => ({ key: f.key, ...newsHealth.get(f.key) })),
+  };
+}
+
+async function pollNewsFeed(feed) {
+  const health = newsHealth.get(feed.key);
+  try {
+    const articles = parseNewsFeed(await httpGet(feed.url), feed);
+    newsBySource.set(feed.key, articles);
+    Object.assign(health, { status: 'OK', lastRefresh: Date.now(), items: articles.length, error: null });
+    httpLog(feed.name, `News feed loaded: ${articles.length} articles`);
+  } catch (e) {
+    // Keep showing the last good copy; the tab's source line says this feed is not fresh
+    const why = e.message || e.code || 'site could not be reached';
+    Object.assign(health, { status: newsBySource.has(feed.key) ? 'STALE' : 'FAILED', error: why });
+    console.error(`[news] ${feed.name} refresh failed: ${why}`);
+    httpLog(feed.name, `News feed not updated: ${why}`);
+  }
+}
+
+async function pollNews() {
+  await Promise.all(NEWS_FEEDS.map(pollNewsFeed));   // each feed records its own failure
+  newsLastRefresh = Date.now();
+  broadcast({ type: 'news_refresh', data: newsPayload() });
+}
+
+function startNewsPolling() {
+  for (const f of NEWS_FEEDS) {
+    newsHealth.set(f.key, { name: f.name, role: f.role, status: 'LOADING', lastRefresh: 0, items: 0, error: null });
+  }
+  setInterval(pollNews, NEWS_POLL_MS);
+  pollNews();
+}
+
+app.post('/api/news/refresh', (_req, res) => {
+  const now = Date.now();
+  if (now - newsManualThrottleAt < NEWS_MANUAL_REFRESH_MIN_MS) {
+    return res.status(429).json({ error: `Wait at least ${NEWS_MANUAL_REFRESH_MIN_MS / 1000} seconds between manual refreshes` });
+  }
+  newsManualThrottleAt = now;
+  pollNews();   // never rejects: each feed handles its own errors
+  res.json({ status: 'refreshing' });
+});
+
+// --- Contest calendar (WA7BNM Contest Calendar ICS feed) ---
+// Fetched at startup and every CONTEST_POLL_MS (not tied to Connect). The feed covers the current
+// 8-day contest week. Each contest links to its page on the calendar site, which carries the rules
+// summary and the sponsor's rules link.
+
+let contests = [];
+const contestHealth = { name: CONTEST_SITE_NAME, status: 'LOADING', lastRefresh: 0, items: 0, error: null };
+
+// "20261226T150000Z" -> epoch ms, or NaN. Only UTC stamps are accepted: a contest shown at the
+// wrong hour is worse than a contest not shown.
+function icsUtcMs(stamp) {
+  const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(String(stamp || '').trim());
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : NaN;
+}
+
+function icsProp(eventText, name) {
+  const m = new RegExp(`^${name}(?:;[^:\\r\\n]*)?:(.*)$`, 'm').exec(eventText);
+  return m ? m[1].trim() : '';
+}
+
+const icsUnescape = s => s.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1').trim();
+
+// ICS text -> { contests, unreadable }. Throws when the text is not a calendar with events.
+function parseContestCalendar(ics) {
+  const unfolded = String(ics).replace(/\r?\n[ \t]/g, '');     // long lines are folded onto continuation lines
+  const blocks = unfolded.split(/^BEGIN:VEVENT\s*$/m).slice(1);
+  if (!/^BEGIN:VCALENDAR/m.test(unfolded) || !blocks.length) throw new Error('page is not a readable contest calendar');
+  const list = [];
+  let unreadable = 0;
+  for (const block of blocks) {
+    const text  = block.split(/^END:VEVENT\s*$/m)[0];
+    const name  = icsUnescape(icsProp(text, 'SUMMARY'));
+    const start = icsUtcMs(icsProp(text, 'DTSTART'));
+    const end   = icsUtcMs(icsProp(text, 'DTEND'));
+    if (!name || !Number.isFinite(start) || !Number.isFinite(end) || end < start) { unreadable++; continue; }
+    const tags = new Set([...icsProp(text, 'DESCRIPTION').matchAll(/#([a-z]+)/gi)].map(m => m[1].toLowerCase()));
+    const url  = icsProp(text, 'URL');
+    list.push({
+      id: icsProp(text, 'UID') || `${name}|${start}`,
+      name, start, end,
+      modes:  Object.keys(CONTEST_MODE_TAGS).filter(t => tags.has(t)).map(t => CONTEST_MODE_TAGS[t]),
+      bands:  [tags.has('hf') ? 'HF' : '', tags.has('vhf') ? 'VHF+' : ''].filter(Boolean),
+      weekly: tags.has('wkly'),
+      url:    CONTEST_LINK_RE.test(url) ? url : CONTEST_SITE_URL,
+    });
+  }
+  if (!list.length) throw new Error(`calendar has ${blocks.length} entries but none were readable`);
+  list.sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
+  return { contests: list, unreadable };
+}
+
+function contestsPayload() {
+  return { contests, health: { ...contestHealth }, siteName: CONTEST_SITE_NAME, siteUrl: CONTEST_SITE_URL };
+}
+
+async function pollContests() {
+  try {
+    const parsed = parseContestCalendar(await httpGet(CONTEST_ICS_URL));
+    contests = parsed.contests;
+    Object.assign(contestHealth, { status: 'OK', lastRefresh: Date.now(), items: contests.length, error: null });
+    httpLog('Contests', `Contest calendar loaded: ${contests.length} contests, ${parsed.unreadable} unreadable entries`);
+  } catch (e) {
+    // Keep the last good calendar on screen; the tab's source line says it is not fresh
+    const why = e.message || e.code || 'site could not be reached';
+    Object.assign(contestHealth, { status: contests.length ? 'STALE' : 'FAILED', error: why });
+    console.error(`[contests] refresh failed: ${why}`);
+    httpLog('Contests', `Contest calendar not updated: ${why}`);
+  }
+  broadcast({ type: 'contests_refresh', data: contestsPayload() });
+}
+
+function startContestPolling() {
+  setInterval(pollContests, CONTEST_POLL_MS);
+  pollContests();
+}
+
 // Last resort for any request that fails outside a route's own handling (for example a body
 // that is not valid JSON). Answers in the same JSON shape as every other error and keeps
 // stack traces and file paths on the server.
@@ -2719,6 +2980,8 @@ wss.on('connection', (ws) => {
   if (rbnSkimmers.length)                            send('skimmer_list', rbnSkimmers);
   if (propData)                                      send('propagation', propData);
   if (netsCombined.length || netsFavorites.length)   send('nets_refresh', netsPayload());
+  if (newsHealth.size)                               send('news_refresh', newsPayload());
+  if (contestHealth.status !== 'LOADING')            send('contests_refresh', contestsPayload());
 
   ws.on('close', () => {
     if (everHadClient && wss.clients.size === 0) scheduleShutdown();
@@ -2729,6 +2992,8 @@ loadEnvFile();
 loadDupeConfig();
 loadNetsConfig();
 startNetsPolling();
+startNewsPolling();
+startContestPolling();
 
 server.on('error', (e) => {
   const why = e.code === 'EADDRINUSE' ? `port ${PORT} is already in use (is Spot On already running?)` : e.message;
