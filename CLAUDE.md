@@ -72,6 +72,7 @@ Local Backend (Node.js / Express)
       ├── HTTP / JSON API    → POTA
       ├── HTTP / JSON API    → SOTA
       ├── TCP / Telnet       → RBN
+      ├── HTTP Scraping      → RBN skimmer directory (HTML)
       ├── HTTP Scraping      → ARRL Special Events (HTML)
       ├── HTTP Scraping      → VA3RJ DX Calendar (HTML)
       ├── HTTP Scraping      → 425 DX News Calendar (HTML)
@@ -276,15 +277,37 @@ RBN Start/Stop buttons live in a dedicated `#rbnControlBar` between the filter b
 
 Each entry: Callsign, Grid Square, Latitude, Longitude, Country, Region.
 
-Distance calculated from Home Grid Square. Skimmers with unknown grids are shown but excluded from distance filters.
+**Source of truth:** the RBN's own skimmer directory, `https://www.reversebeacon.net/cont_includes/status.php?t=skt` — one `<tr>` per skimmer with callsign (including `-N` suffix), 6-char grid, DXCC prefix and continent. The backend fetches it at startup and every 6 hours (not tied to Connect), caches it, and sends it to the browser as WS `skimmer_list` (also on WS connect). The **Refresh Skimmers** button re-fetches it. RBN spot lines carry no location, so without this list the distance and region filters cannot work.
 
-Skimmer regions: Northeast US, Southeast US, Midwest US, Southwest US, Northwest US, Canada, Europe, South America, Africa, Asia, Oceania.
+The built-in `SKIMMER_DB` table in index.html is only an offline fallback; directory entries replace it (`mergeSkimmerList()`).
+
+**Lookups** go through `skimmerInfo(call)`: exact callsign first, then the base callsign (`K1HTV-4` → `K1HTV`).
+
+**Region assignment** (`regionForSkimmer()`): DXCC `VE` → Canada; DXCC `K` → one of the five US regions by lat/lon box (Alaska etc. → Other North America); otherwise by continent (EU/SA/AF/AS/OC); remaining North America → Other North America.
+
+Skimmer regions: Northeast US, Southeast US, Midwest US, Southwest US (includes TX/OK/AR/LA), Northwest US, Canada, Europe, South America, Africa, Asia, Oceania, Other North America.
+
+**Filters must never fail silently.** `#rbnFilterNote` (in `#rbnControlBar`) explains what the Skimmer Filter is doing:
+* Distance filters (Nearest / Within) with no Home Grid Square: show **no spots** and a message to set it in Configure — never fall back to showing everything.
+* Nearest N: picks the N closest skimmers *currently being heard* and lists them with distances.
+* Skimmers with no known location are excluded from distance and region filters and counted in the note.
+
+**Clear** resets the row filters *and* the Skimmer Filter (back to All Skimmers).
+
+**Callsign lookups:** QRZ and dupe-check lookups strip station suffixes first (`baseCallsign()`: `N2SUB-1` → `N2SUB`, `K9OB-@` → `K9OB`). The table still displays the full skimmer name.
 
 ---
 
 # Home Station Configuration
 
-Home Callsign and Home Grid Square (Maidenhead). Used for RBN distance-based filters.
+Home Callsign and Home Grid Square (Maidenhead). Used for RBN distance-based filters. Both are in Configure and can always be typed by hand.
+
+**Missing Home Grid** (`ensureHomeGrid()`, run at startup once QRZ status is known, and again whenever a distance filter is chosen without a grid):
+
+1. Look up the Home Callsign (or the Login Callsign if none is set) on QRZ. If QRZ returns a grid, save it silently and note it in the Console.
+2. If QRZ is off, fails, or has no grid for the call: open Configure with the Home Grid box focused and a message saying why. Asked at most once per page load.
+
+Configure has a **Get from QRZ** button next to Home Grid. A QRZ lookup never overwrites a grid the user already has unless that button is pressed. Grid must be 4 or 6 characters (`GRID_RE`); Configure will not close on an invalid grid (blank is allowed).
 
 ---
 
@@ -676,7 +699,6 @@ Must tolerate variable spacing, missing comments, and formatting differences. Ma
 * Statistics or historical playback
 * Bulk QRZ lookup
 * Advanced source comparison or complex query language
-* Automatic RBN skimmer database download/update
 * Skimmer map, heat map, or propagation history
 * Skimmer uptime or activity statistics
 * ADIF import fallback for dupe check

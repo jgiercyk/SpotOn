@@ -2012,6 +2012,7 @@ app.post('/api/special-events/refresh', async (_req, res) => {
 });
 
 app.post('/api/rbn/refresh-skimmers', (_req, res) => {
+  pollRbnSkimmers();   // re-read the RBN skimmer directory (locations)
   let count = 0;
   for (const [name, src] of sourceStates) {
     if (src.type === 'rbn-telnet' && src.status === 'live') {
@@ -2088,6 +2089,55 @@ async function pollPropData() {
 
 setInterval(pollPropData, PROP_POLL_MS);
 pollPropData(); // fetch immediately on startup
+
+// --- RBN skimmer directory (reversebeacon.net status page) ---
+// RBN spots carry no location, so skimmer grids come from the network's own node list:
+// one <tr> per skimmer with callsign (including -N suffix), 6-char grid, DXCC prefix and continent.
+// Fetched at startup and every 6 hours (not tied to Connect); cached list sent to new WS clients.
+
+const RBN_SKIMMER_URL     = 'https://www.reversebeacon.net/cont_includes/status.php?t=skt';
+const RBN_SKIMMER_POLL_MS = 6 * 60 * 60 * 1000;
+let rbnSkimmers = [];            // [{ call, grid, dxcc, country, cont }]
+let rbnSkimmersLastFetch = 0;
+
+function parseRbnSkimmerPage(html) {
+  const out = [];
+  const seen = new Set();
+  for (const row of html.split(/<tr[\s>]/i).slice(1)) {
+    const callM = /[?&]c=([^&"]+)&(?:amp;)?t=de/i.exec(row);
+    const gridM = /<td[^>]*>\s*([A-R]{2}\d{2}(?:[A-X]{2})?)\s*<\/td>/i.exec(row);
+    if (!callM || !gridM) continue;
+    const call = decodeURIComponent(callM[1]).trim().toUpperCase();
+    if (!call || seen.has(call)) continue;
+    seen.add(call);
+    const dxccM = /title="([^"]*?)\s+-\s+show spots from this dxcc"[^>]*>\s*([^<\s]+)/i.exec(row);
+    const contM = /id_cont_de=([A-Z]{2})/i.exec(row);
+    out.push({ call, grid: gridM[1].toUpperCase(),
+               dxcc: dxccM ? dxccM[2].trim().toUpperCase() : '', country: dxccM ? dxccM[1].trim() : '',
+               cont: contM ? contM[1].toUpperCase() : '' });
+  }
+  return out;
+}
+
+async function pollRbnSkimmers() {
+  try {
+    const list = parseRbnSkimmerPage(await httpGet(RBN_SKIMMER_URL));
+    if (!list.length) throw new Error('page layout not recognized (0 skimmers found)');
+    rbnSkimmers = list;
+    rbnSkimmersLastFetch = Date.now();
+    httpLog('RBN Skimmers', `Skimmer directory loaded: ${list.length} skimmers with locations`);
+    broadcast({ type: 'skimmer_list', data: rbnSkimmers });
+    return list.length;
+  } catch (e) {
+    // Keep the previous list; the browser falls back to its built-in skimmer table
+    httpLog('RBN Skimmers', `Skimmer directory error: ${e.message || e.code || 'site could not be reached'}`);
+    broadcast({ type: 'error', data: { message: `RBN skimmer directory: ${e.message || e.code || 'site could not be reached'}` } });
+    return 0;
+  }
+}
+
+setInterval(pollRbnSkimmers, RBN_SKIMMER_POLL_MS);
+pollRbnSkimmers(); // fetch immediately on startup
 
 // --- Active Nets ---
 
@@ -2653,6 +2703,11 @@ wss.on('connection', (ws) => {
   // Send cached special events immediately so the tab is populated before a full poll completes
   if (specialEvents.length || seSourceHealth.size) {
     ws.send(JSON.stringify({ type: 'special_events_refresh', data: seStatePayload() }));
+  }
+
+  // Send the cached RBN skimmer directory so distance/region filters work immediately
+  if (rbnSkimmers.length) {
+    ws.send(JSON.stringify({ type: 'skimmer_list', data: rbnSkimmers }));
   }
 
   // Send cached propagation data if available

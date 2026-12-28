@@ -645,6 +645,7 @@
     padding: 3px 14px; flex-shrink: 0; min-height: 24px;
   }
   #rbnStatusNote { font-size: 11px; font-style: italic; color: #666; }
+  #rbnFilterNote { font-size: 11px; color: #cc9933; margin-left: 10px; }
   .rbn-mode-ctrl { display: none; align-items: center; gap: 5px; }
   .rbn-mode-ctrl label { color: #888; font-size: 11px; }
   .rbn-mode-ctrl select { background: #1e1e1e; color: #e6e6e6; border: 1px solid #333; border-radius: 3px; padding: 2px 5px; font-size: 12px; font-family: inherit; cursor: pointer; }
@@ -831,7 +832,7 @@
         <option>Northeast US</option><option>Southeast US</option><option>Midwest US</option>
         <option>Southwest US</option><option>Northwest US</option><option>Canada</option>
         <option>Europe</option><option>South America</option><option>Africa</option>
-        <option>Asia</option><option>Oceania</option>
+        <option>Asia</option><option>Oceania</option><option>Other North America</option>
       </select>
     </span>
     <span id="rbnCtrlIndividual" class="rbn-mode-ctrl">
@@ -869,6 +870,7 @@
 <!-- RBN source controls (separate bar so filters never push it off-screen) -->
 <div id="rbnControlBar" style="display:none">
   <span id="rbnStatusNote"></span>
+  <span id="rbnFilterNote"></span>
 </div>
 
 <!-- Special Events filters -->
@@ -1397,7 +1399,9 @@
     <div class="field">
       <label>Home Grid</label>
       <input type="text" id="cfgHomeGrid" placeholder="EM84" style="text-transform:uppercase" maxlength="6">
+      <button id="btnHomeGridQrz" type="button" title="Look up the Home Callsign on QRZ and fill in its grid square">Get from QRZ</button>
     </div>
+    <div id="homeGridMsg" style="font-size:11px;color:#BFC7D5;margin:-4px 0 8px;min-height:14px">4 or 6 characters, e.g. FN20 or FN20vr. Needed for the RBN distance filters.</div>
     <h3>Clock Settings</h3>
     <div class="field">
       <label>Time Zone</label>
@@ -1948,7 +1952,7 @@
     { name:'Northeast US',  latMin:37,  latMax:48,  lonMin:-82,  lonMax:-65  },
     { name:'Southeast US',  latMin:24,  latMax:37,  lonMin:-92,  lonMax:-75  },
     { name:'Midwest US',    latMin:36,  latMax:49,  lonMin:-105, lonMax:-80  },
-    { name:'Southwest US',  latMin:25,  latMax:37,  lonMin:-125, lonMax:-100 },
+    { name:'Southwest US',  latMin:25,  latMax:37,  lonMin:-125, lonMax:-92  },
     { name:'Northwest US',  latMin:37,  latMax:49,  lonMin:-125, lonMax:-105 },
     { name:'Canada',        latMin:49,  latMax:84,  lonMin:-141, lonMax:-52  },
     { name:'Europe',        latMin:35,  latMax:72,  lonMin:-25,  lonMax:45   },
@@ -2236,6 +2240,45 @@
     return 'Unknown';
   }
 
+  // Region for a skimmer from the RBN directory. DXCC prefix and continent are authoritative;
+  // lat/lon boxes only split the lower-48 US into its five regions.
+  const SKIMMER_CONTINENT_REGION = { EU:'Europe', SA:'South America', AF:'Africa', AS:'Asia', OC:'Oceania' };
+  function regionForSkimmer(entry, pos) {
+    if (entry.dxcc === 'VE') return 'Canada';
+    if (entry.dxcc === 'K' && pos) {
+      const r = regionFromLatLon(pos.lat, pos.lon);
+      return r.endsWith(' US') ? r : 'Other North America';
+    }
+    if (SKIMMER_CONTINENT_REGION[entry.cont]) return SKIMMER_CONTINENT_REGION[entry.cont];
+    if (entry.cont === 'NA') return 'Other North America';
+    return pos ? regionFromLatLon(pos.lat, pos.lon) : 'Unknown';
+  }
+
+  // Registry lookup for a skimmer callsign as it appears on a spot. A numbered skimmer the
+  // directory does not list ("K1HTV-4") falls back to its station's base callsign ("K1HTV").
+  function skimmerInfo(call) {
+    const c = String(call || '').toUpperCase();
+    return knownSkimmers.get(c) || knownSkimmers.get(baseCallsign(c)) || null;
+  }
+
+  // Merge skimmers from the RBN directory (or sh/skimmer) into the registry. Directory data
+  // replaces the built-in table: it is the network's own, current list.
+  function mergeSkimmerList(entries) {
+    for (const entry of (entries || [])) {
+      const call = String(entry.call || '').toUpperCase();
+      if (!call || !entry.grid) continue;
+      const pos  = gridToLatLon(entry.grid);
+      const prev = knownSkimmers.get(call);
+      knownSkimmers.set(call, {
+        grid: entry.grid, lat: pos ? pos.lat : null, lon: pos ? pos.lon : null,
+        country: entry.country || (prev && prev.country) || '',
+        region: regionForSkimmer(entry, pos),
+      });
+    }
+    updateIndividualSkimmerSelect();
+    if (currentTab === 'rbn') renderRbnTable();
+  }
+
   // Live skimmer registry: call → {grid, lat, lon, country, region}
   // Pre-seeded from SKIMMER_DB; augmented as RBN spots arrive.
   const knownSkimmers = new Map();
@@ -2247,13 +2290,13 @@
   })();
 
   function getSkimmerPosition(spot) {
-    const info = knownSkimmers.get((spot.skimmerCall||'').toUpperCase());
+    const info = skimmerInfo(spot.skimmerCall);
     if (info && info.lat !== null) return { lat: info.lat, lon: info.lon };
     return spot.skimmerGrid ? gridToLatLon(spot.skimmerGrid) : null;
   }
 
   function getSkimmerRegion(spot) {
-    const info = knownSkimmers.get((spot.skimmerCall||'').toUpperCase());
+    const info = skimmerInfo(spot.skimmerCall);
     if (info && info.region) return info.region;
     const pos = getSkimmerPosition(spot);
     return pos ? regionFromLatLon(pos.lat, pos.lon) : 'Unknown';
@@ -2267,46 +2310,69 @@
     if (cur) sel.value = cur;
   }
 
+  // Applies the Skimmer Filter. When a filter cannot work (no Home Grid, skimmers with no known
+  // location) it says so in #rbnFilterNote instead of quietly showing everything.
   function applySkimmerFilter(spotArr) {
     const mode = document.getElementById('rbnSkimmerMode').value;
+    const note = document.getElementById('rbnFilterNote');
+    note.textContent = '';
     if (mode === 'all') return spotArr;
+
+    const callOf = s => (s.skimmerCall || '').toUpperCase();
+    const unlocatedNote = (count) => count
+      ? ` ${count} skimmer${count !== 1 ? 's' : ''} with no known location left out — try Refresh Skimmers.` : '';
 
     if (mode === 'favorites') {
       const favs = new Set(loadRbnFavorites().map(f => f.toUpperCase()));
-      return spotArr.filter(s => favs.has((s.skimmerCall||'').toUpperCase()));
+      return spotArr.filter(s => favs.has(callOf(s)));
     }
     if (mode === 'individual') {
       const sel = document.getElementById('rbnIndividualSel').value.toUpperCase();
-      return sel ? spotArr.filter(s => (s.skimmerCall||'').toUpperCase() === sel) : spotArr;
+      return sel ? spotArr.filter(s => callOf(s) === sel) : spotArr;
     }
     if (mode === 'region') {
       const region = document.getElementById('rbnRegionSel').value;
-      return region ? spotArr.filter(s => getSkimmerRegion(s) === region) : spotArr;
+      if (!region) return spotArr;
+      const unknown = new Set(spotArr.filter(s => getSkimmerRegion(s) === 'Unknown').map(callOf));
+      note.textContent = unlocatedNote(unknown.size).trim();
+      return spotArr.filter(s => getSkimmerRegion(s) === region);
     }
 
+    // Distance filters need the home location
     const { grid: homeGrid } = loadHomeStation();
     const homePos = homeGrid ? gridToLatLon(homeGrid) : null;
-    if (!homePos) return spotArr;
+    if (!homePos) {
+      note.textContent = 'Distance filters need your Home Grid Square — set it in Configure. Showing no spots until then.';
+      ensureHomeGrid();   // tries QRZ, else asks once; re-renders when a grid is saved
+      return [];
+    }
+
+    // Distance from home for each skimmer currently being heard (unknown location = excluded)
+    const distMap = new Map();
+    let unlocated = 0;
+    for (const s of spotArr) {
+      const call = callOf(s);
+      if (distMap.has(call)) continue;
+      const pos = getSkimmerPosition(s);
+      distMap.set(call, pos ? distanceMiles(homePos.lat, homePos.lon, pos.lat, pos.lon) : null);
+      if (!pos) unlocated++;
+    }
+    const located = [...distMap.entries()].filter(([, d]) => d !== null).sort((a, b) => a[1] - b[1]);
 
     if (mode === 'within') {
       const max = parseFloat(document.getElementById('rbnWithinDist').value);
-      if (isNaN(max) || max <= 0) return spotArr;
-      return spotArr.filter(s => {
-        const pos = getSkimmerPosition(s);
-        return pos && distanceMiles(homePos.lat, homePos.lon, pos.lat, pos.lon) <= max;
-      });
+      const keep = new Set(located.filter(([, d]) => isNaN(max) || max <= 0 || d <= max).map(([c]) => c));
+      note.textContent = unlocatedNote(unlocated).trim();
+      return spotArr.filter(s => keep.has(callOf(s)));
     }
     if (mode === 'nearest') {
-      const n = parseInt(document.getElementById('rbnNearestN').value) || 10;
-      const distMap = new Map();
-      for (const s of spotArr) {
-        const call = (s.skimmerCall||'').toUpperCase();
-        if (distMap.has(call)) continue;
-        const pos = getSkimmerPosition(s);
-        distMap.set(call, pos ? distanceMiles(homePos.lat, homePos.lon, pos.lat, pos.lon) : Infinity);
-      }
-      const nearestSet = new Set([...distMap.entries()].sort((a,b)=>a[1]-b[1]).slice(0,n).map(([c])=>c));
-      return spotArr.filter(s => nearestSet.has((s.skimmerCall||'').toUpperCase()));
+      const n = parseInt(document.getElementById('rbnNearestN').value, 10) || 10;
+      const nearest = located.slice(0, n);
+      const keep = new Set(nearest.map(([c]) => c));
+      note.textContent = (nearest.length
+        ? `Nearest ${nearest.length}: ${nearest.map(([c, d]) => `${c} (${Math.round(d)} mi)`).join(', ')}.`
+        : 'No heard skimmers have a known location yet.') + unlocatedNote(unlocated);
+      return spotArr.filter(s => keep.has(callOf(s)));
     }
     return spotArr;
   }
@@ -2368,19 +2434,7 @@
       else if (msg.type === 'propagation')         { propData = msg.data; renderPropBar(); }
       else if (msg.type === 'nets_refresh')        { netsData = msg.data; if (currentTab === 'nets') renderNetsTab(); updateNetsLastRefresh(); }
       else if (msg.type === 'rbn_spot')     { addRbnSpot(msg.data); }
-      else if (msg.type === 'skimmer_list') {
-        let changed = false;
-        for (const entry of (msg.data || [])) {
-          const call = entry.call.toUpperCase();
-          if (!knownSkimmers.has(call)) {
-            const pos = gridToLatLon(entry.grid);
-            const region = pos ? regionFromLatLon(pos.lat, pos.lon) : 'Unknown';
-            knownSkimmers.set(call, { grid: entry.grid, lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, country: '', region });
-            changed = true;
-          }
-        }
-        if (changed) updateIndividualSkimmerSelect();
-      }
+      else if (msg.type === 'skimmer_list') { mergeSkimmerList(msg.data); }
       else if (msg.type === 'status')       { updateStatus(msg.data.status, msg.data); }
       else if (msg.type === 'console')      { appendConsoleLine(msg.data.line, msg.data.parsed, msg.data.source, msg.data.http); }
       else if (msg.type === 'error')        { appendConsoleLine('ERROR: ' + msg.data.message, false, '', false); }
@@ -2941,6 +2995,58 @@
     try { const r = await fetch('/api/qrz/status'); const { enabled, configured } = await r.json(); updateQrzState(enabled, configured); } catch (_) {}
   }
 
+  // --- Home Grid Square ---
+  // Needed by the RBN distance filters. If it is missing: look the home callsign up on QRZ and
+  // save the grid; if QRZ is off or has no grid, open Configure and ask the user to type it.
+
+  const GRID_RE = /^[A-R]{2}[0-9]{2}([A-X]{2})?$/i;
+  const HOME_GRID_HINT = '4 or 6 characters, e.g. FN20 or FN20vr. Needed for the RBN distance filters.';
+  let homeGridPrompted = false;   // ask at most once per page load
+  let homeGridBusy     = false;
+
+  function setHomeGridMsg(text, color) {
+    const el = document.getElementById('homeGridMsg');
+    el.textContent = text; el.style.color = color || '#BFC7D5';
+  }
+
+  // Returns { grid } on success or { reason } explaining why QRZ could not supply one
+  async function lookupGridOnQrz(call) {
+    call = baseCallsign(call);
+    if (!call)       return { reason: 'no Home Callsign is set' };
+    if (!qrzEnabled) return { reason: 'QRZ lookups are not enabled' };
+    try {
+      const r = await fetch(`/api/qrz/lookup?call=${encodeURIComponent(call)}`);
+      const d = await r.json();
+      if (!r.ok) return { reason: `QRZ: ${d.error || 'lookup failed'}` };
+      const grid = String(d.grid || '').trim();
+      return GRID_RE.test(grid) ? { grid: grid.toUpperCase() } : { reason: `QRZ has no grid square for ${call}` };
+    } catch (e) { return { reason: `QRZ lookup failed (${e.message})` }; }
+  }
+
+  async function ensureHomeGrid() {
+    const hs = loadHomeStation();
+    if (GRID_RE.test(hs.grid)) return true;
+    if (homeGridBusy) return false;
+    homeGridBusy = true;
+    try {
+      const call = baseCallsign(hs.call || loadCallsign());
+      const res  = await lookupGridOnQrz(call);
+      if (res.grid) {
+        saveHomeStation(call, res.grid);
+        appendConsoleLine(`Home Grid Square set to ${res.grid} from QRZ (${call}). Change it any time in Configure.`, false, '', false);
+        renderRbnTable();
+        return true;
+      }
+      if (!homeGridPrompted) {
+        homeGridPrompted = true;
+        openModal();
+        setHomeGridMsg(`Please enter your Home Grid Square — ${res.reason}.`, '#ffb74d');
+        document.getElementById('cfgHomeGrid').focus();
+      }
+      return false;
+    } finally { homeGridBusy = false; }
+  }
+
   function closeQrzPopup()    { document.getElementById('qrzPopup').classList.add('hidden'); }
   function closeParkPopup()   { document.getElementById('parkPopup').classList.add('hidden'); }
   function closeSummitPopup() { document.getElementById('summitPopup').classList.add('hidden'); }
@@ -2970,9 +3076,16 @@
     document.getElementById('qrzPopup').classList.remove('hidden');
   }
 
+  // Skimmers and cluster spotters carry station suffixes that are not part of the licensed
+  // callsign: "N2SUB-1" (second skimmer), "K9OB-@", "W3LPL-#". Hyphens never occur in a real
+  // callsign, so lookups always use the part before the first such suffix.
+  function baseCallsign(call) {
+    return String(call || '').trim().toUpperCase().replace(/(-[0-9#@]+)+$/, '');
+  }
+
   async function doQrzLookup(call) {
     if (!call || !qrzEnabled) return;
-    call = call.trim().toUpperCase(); if (!call) return;
+    call = baseCallsign(call); if (!call) return;
     document.getElementById('qrzPopupCall').textContent   = call;
     document.getElementById('qrzPopupMsg').textContent    = 'Looking up…';
     document.getElementById('qrzPopupMsg').style.display  = 'block';
@@ -3084,7 +3197,8 @@
 
   async function doDupeCheck(call, band, mode) {
     if (!call) return;
-    call = call.trim().toUpperCase();
+    call = baseCallsign(call);
+    if (!call) return;
 
     // Pre-fill dropdowns from spot context, then always read back from them
     if (band !== undefined) document.getElementById('dupeBandSel').value = band || '';
@@ -4602,6 +4716,7 @@
     const hs = loadHomeStation();
     document.getElementById('cfgHomeCall').value = hs.call;
     document.getElementById('cfgHomeGrid').value = hs.grid;
+    setHomeGridMsg(HOME_GRID_HINT);
     document.getElementById('cfgRbnFavorites').value = loadRbnFavorites().join('\n');
     const { timezone, format } = loadClockSettings();
     document.getElementById('cfgTimezone').value    = timezone;
@@ -4632,7 +4747,13 @@
     if (cs) saveCallsign(cs);
     const homeCall = document.getElementById('cfgHomeCall').value.trim().toUpperCase();
     const homeGrid = document.getElementById('cfgHomeGrid').value.trim().toUpperCase();
+    if (homeGrid && !GRID_RE.test(homeGrid)) {
+      setHomeGridMsg(`"${homeGrid}" is not a grid square. Use 4 or 6 characters such as FN20 or FN20VR, or leave it blank.`, '#ff6b6b');
+      document.getElementById('cfgHomeGrid').focus();
+      return;   // keep Configure open until it is fixed
+    }
     saveHomeStation(homeCall, homeGrid);
+    renderRbnTable();
     const favsRaw = document.getElementById('cfgRbnFavorites').value;
     const favs = favsRaw.split(/[\n,]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
     saveRbnFavorites(favs);
@@ -4708,7 +4829,9 @@
   document.getElementById('rbnSkimmerMode').addEventListener('change', () => { updateSkimmerFilterControls(); renderRbnTable(); });
   ['rbnNearestN','rbnWithinDist','rbnRegionSel','rbnIndividualSel'].forEach(id => document.getElementById(id).addEventListener('change', renderRbnTable));
   document.getElementById('rbnBtnClear').addEventListener('click', () => {
-    ['rbnFilterBand','rbnFilterMode','rbnFilterHeard','rbnFilterSkimmer','rbnFilterText'].forEach(id => document.getElementById(id).value = '');
+    ['rbnFilterBand','rbnFilterMode','rbnFilterHeard','rbnFilterSkimmer','rbnFilterText','rbnRegionSel','rbnIndividualSel'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('rbnSkimmerMode').value = 'all';
+    updateSkimmerFilterControls();
     renderRbnTable();
   });
   ['rbnFilterBand','rbnFilterMode'].forEach(id => document.getElementById(id).addEventListener('change', renderRbnTable));
@@ -4851,6 +4974,20 @@
   });
 
   // QRZ save / test
+  document.getElementById('btnHomeGridQrz').addEventListener('click', async () => {
+    const call = document.getElementById('cfgHomeCall').value.trim() || document.getElementById('cfgCallsign').value.trim();
+    setHomeGridMsg('Looking up on QRZ…');
+    const res = await lookupGridOnQrz(call);
+    if (res.grid) {
+      document.getElementById('cfgHomeGrid').value = res.grid;
+      if (!document.getElementById('cfgHomeCall').value.trim()) document.getElementById('cfgHomeCall').value = baseCallsign(call);
+      setHomeGridMsg(`${res.grid} found on QRZ for ${baseCallsign(call)}.`, '#44cc44');
+    } else {
+      setHomeGridMsg(`Could not get it from QRZ — ${res.reason}. Please type it in.`, '#ffb74d');
+      document.getElementById('cfgHomeGrid').focus();
+    }
+  });
+
   document.getElementById('btnQrzSave').addEventListener('click', async () => {
     const username = document.getElementById('cfgQrzUsername').value.trim();
     const password = document.getElementById('cfgQrzPassword').value;
@@ -5140,7 +5277,7 @@
   updateSortIndicators();
   openWebSocket();
   renderTable();
-  initQrzStatus();
+  initQrzStatus().then(ensureHomeGrid);   // needs to know whether QRZ is available first
   initDupeConfig();
   loadInitialSpecialEvents();
 
