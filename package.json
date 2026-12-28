@@ -1,12 +1,16 @@
 {
-  "name": "dxspots",
-  "version": "1.0.0",
+  "name": "spot-on",
+  "version": "1.1.0",
+  "private": true,
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
+  "engines": {
+    "node": ">=14.14.0"
+  },
   "dependencies": {
-    "express": "^4.18.0",
-    "ws": "^8.16.0"
+    "express": "^4.22.3",
+    "ws": "^8.23.4"
   }
 }

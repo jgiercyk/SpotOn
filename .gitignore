@@ -4,3 +4,5 @@ dupe-config.json
 nets-config.json
 *.env
 .env*
+spoton.log
+spoton.previous.log
