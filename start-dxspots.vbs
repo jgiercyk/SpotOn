@@ -12,7 +12,9 @@ Const SERVER_WAIT_MS    = 30000   ' longest wait for the new server (a slow or c
 Const LOG_NAME          = "spoton.log"
 Const LOG_PREVIOUS_NAME = "spoton.previous.log"
 Const BUNDLED_NODE      = "node\node.exe"   ' used first when the folder you were given contains it
-Const CHECK_PATH        = "/api/qrz/status" ' answered only by Spot On: JSON containing "enabled"
+Const PING_PATH         = "/api/ping"       ' Spot On answers {"app":"spot-on","pid":N}
+Const PING_APP_TEXT     = """app"":""spot-on"""
+Const CHECK_PATH        = "/api/qrz/status" ' older Spot On (no /api/ping): JSON containing "enabled"
 Const STOPPED_MARK      = "[launcher] Spot On has stopped."  ' written to the log when the server program ends
 Const PORT_TAKEN_EXIT   = 3       ' exit code of the port check: another program holds the port
 
@@ -54,30 +56,54 @@ Function ServerStopped()
   On Error GoTo 0
 End Function
 
-' True when Spot On itself answers on the port (other web servers do not know this address).
-Function SpotOnAnswers()
+' The text a GET of `path` on our port answers with status 200, or "" (no answer, or an error).
+Function AnswerOf(path)
   Dim http
-  SpotOnAnswers = False
+  AnswerOf = ""
   On Error Resume Next
   Set http = CreateObject("WinHttp.WinHttpRequest.5.1")
   http.SetProxy 1                       ' direct: never through a proxy for this PC
   http.SetTimeouts 2000, 2000, 2000, 2000
-  http.Open "GET", "http://" & host & ":" & port & CHECK_PATH, False
+  http.Open "GET", "http://" & host & ":" & port & path, False
   http.Send
   If Err.Number = 0 Then
-    If http.Status = 200 Then
-      If InStr(http.ResponseText, """enabled""") > 0 Then SpotOnAnswers = True
-    End If
+    If http.Status = 200 Then AnswerOf = http.ResponseText
   End If
-  ' Any error here only means "not answering yet"; the caller keeps waiting until its time is up.
+  ' Any error here only means "not answering (yet)"; the callers decide what that means.
   On Error GoTo 0
+End Function
+
+' True when Spot On itself answers on the port (other web servers do not know these addresses).
+Function SpotOnAnswers()
+  SpotOnAnswers = (InStr(AnswerOf(PING_PATH), PING_APP_TEXT) > 0)
+End Function
+
+' Process number of the Spot On server answering on the port: from /api/ping, or "node" for an
+' older Spot On that only answers CHECK_PATH; "" when nothing there answers as Spot On.
+Function OldSpotOn()
+  Dim text, re, m
+  OldSpotOn = ""
+  text = AnswerOf(PING_PATH)
+  If InStr(text, PING_APP_TEXT) > 0 Then
+    Set re = New RegExp
+    re.Pattern = """pid"":(\d+)"
+    Set m = re.Execute(text)
+    If m.Count > 0 Then OldSpotOn = m(0).SubMatches(0)
+  ElseIf InStr(AnswerOf(CHECK_PATH), """enabled""") > 0 Then
+    OldSpotOn = "node"
+  End If
 End Function
 
 port = shell.ExpandEnvironmentStrings("%SPOTON_PORT%")
 If port = "%SPOTON_PORT%" Or Not IsNumeric(port) Then port = DEFAULT_PORT
 
+' host: the address the server listens on, used for the checks and for the page the browser opens.
+' "All addresses" (SPOTON_HOST=0.0.0.0 or ::) and no setting both mean this PC.
+Dim pageHost
 host = shell.ExpandEnvironmentStrings("%SPOTON_HOST%")
-If host = "%SPOTON_HOST%" Or host = "" Or host = "0.0.0.0" Then host = "127.0.0.1"
+If host = "%SPOTON_HOST%" Or host = "" Or host = "0.0.0.0" Or host = "::" Then host = "127.0.0.1"
+If InStr(host, ":") > 0 And Left(host, 1) <> "[" Then host = "[" & host & "]"   ' an IPv6 address in a web address
+If host = "127.0.0.1" Or LCase(host) = "localhost" Then pageHost = "localhost" Else pageHost = host
 
 ' Is Node.js there? Use the copy in the node folder if there is one, else the one installed on this PC.
 If fso.FileExists(folder & "\" & BUNDLED_NODE) Then
@@ -100,20 +126,29 @@ If Not fso.FolderExists(folder & "\node_modules\express") Or Not fso.FolderExist
 End If
 
 ' Stop a Spot On server left running from last time, then make sure the port is free - all in one
-' PowerShell run, so it takes about a second. Only the Node process that is listening on our port is
-' stopped - other Node programs on this PC are left alone. A port held by a program that is not Node
-' is reported at once (waiting would not help); a stopped old Spot On gets PORT_FREE_MAX_MS to let go.
-Dim freePort
-freePort = "powershell -NoProfile -NonInteractive -Command """ & _
-  "$owner = { param($c) Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue }; " & _
-  "Get-NetTCPConnection -LocalPort " & port & " -State Listen -ErrorAction SilentlyContinue | " & _
-  "ForEach-Object { & $owner $_ } | Where-Object { $_.ProcessName -eq 'node' } | Stop-Process -Force; " & _
+' PowerShell run, so it takes about a second. Only a server that answers as Spot On is stopped: the
+' process number it gives in /api/ping (an older Spot On without /api/ping: the Node process
+' listening on our port). Any other program holding the port - Node or not - is left alone and
+' reported at once (waiting would not help); a stopped old Spot On gets PORT_FREE_MAX_MS to let go.
+Dim oldServer, stopOld, giveUp, freePort
+oldServer = OldSpotOn()
+giveUp = "(Get-Date) -gt $until"          ' an old Spot On was stopped: wait for it to let go of the port
+If oldServer = "" Then
+  stopOld = ""
+  giveUp  = "$true"                       ' nothing of ours to stop: a held port stays held
+ElseIf oldServer = "node" Then
+  stopOld = "Get-NetTCPConnection -LocalPort " & port & " -State Listen -ErrorAction SilentlyContinue | " & _
+            "ForEach-Object { Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue } | " & _
+            "Where-Object { $_.ProcessName -eq 'node' } | Stop-Process -Force; "
+Else
+  stopOld = "Stop-Process -Id " & oldServer & " -Force -ErrorAction SilentlyContinue; "
+End If
+freePort = "powershell -NoProfile -NonInteractive -Command """ & stopOld & _
   "$until = (Get-Date).AddMilliseconds(" & PORT_FREE_MAX_MS & "); " & _
   "while ($true) { " & _
   "$held = @(Get-NetTCPConnection -LocalPort " & port & " -State Listen -ErrorAction SilentlyContinue); " & _
   "if ($held.Count -eq 0) { exit 0 }; " & _
-  "foreach ($c in $held) { $p = & $owner $c; if ($p -and $p.ProcessName -ne 'node') { exit " & PORT_TAKEN_EXIT & " } }; " & _
-  "if ((Get-Date) -gt $until) { exit " & PORT_TAKEN_EXIT & " }; " & _
+  "if (" & giveUp & ") { exit " & PORT_TAKEN_EXIT & " }; " & _
   "Start-Sleep -Milliseconds " & PORT_FREE_POLL_MS & " }"""
 If shell.Run(freePort, 0, True) = PORT_TAKEN_EXIT Then
   Fail "Spot On cannot start because another program on this PC is already using port " & port & "." & vbCrLf & vbCrLf & _
@@ -135,7 +170,9 @@ On Error GoTo 0
 Dim launchId
 Randomize
 launchId = CStr(Int(Rnd * 1000000000))
-shell.Run "cmd /c """ & nodeCmd & " server.js > """ & LOG_NAME & """ 2>&1 & echo " & STOPPED_MARK & " " & launchId & ">> """ & LOG_NAME & """""", 0, False
+' SPOTON_LAUNCHED=1 tells the server it was started from here (it then stops by itself if no browser
+' ever connects to it).
+shell.Run "cmd /c ""set SPOTON_LAUNCHED=1&& " & nodeCmd & " server.js > """ & LOG_NAME & """ 2>&1 & echo " & STOPPED_MARK & " " & launchId & ">> """ & LOG_NAME & """""", 0, False
 
 ' Wait until Spot On really answers, then open the dashboard
 Dim startedAt
@@ -157,5 +194,10 @@ Do While Not SpotOnAnswers()
   WScript.Sleep SERVER_POLL_MS
 Loop
 
-' Open the dashboard in the default browser
-shell.Run "http://localhost:" & port, 1, False
+' Open the dashboard in the default browser, at the address the server listens on (when testing,
+' SPOTON_TEST set, the address is printed instead)
+If shell.ExpandEnvironmentStrings("%SPOTON_TEST%") <> "%SPOTON_TEST%" Then
+  Tell "Opening http://" & pageHost & ":" & port
+Else
+  shell.Run "http://" & pageHost & ":" & port, 1, False
+End If

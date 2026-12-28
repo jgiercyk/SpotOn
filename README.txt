@@ -6,7 +6,20 @@ stations being "spotted" on the air right now, plus special events,
 nets, contests, news and propagation (band conditions), all in one
 web page on your own PC.
 
-It runs only on your PC. Nothing you type is sent to anyone else.
+It runs on your PC. Your settings stay on your PC, but a few
+things are sent out so that Spot On can work:
+
+ * Your callsign is sent to the DX cluster and the Reverse Beacon
+   Network when Spot On logs in to them (they ask for it, like a
+   name at the door).
+ * If you turn on QRZ lookups, your QRZ username and password go
+   to QRZ.com, and each callsign you look up is sent there too.
+ * A park you click on is looked up at pota.app.
+ * The tabs load their lists (spots, special events, nets, news,
+   contests, band conditions, DMR activity) from the websites
+   named on each tab.
+
+Nothing else you type leaves your PC.
 
 
 WHAT YOU NEED
@@ -68,7 +81,8 @@ HOW TO STOP
 
 Close the Spot On tab (or the whole browser window). About 15
 seconds later Spot On shuts itself down. There is nothing else
-to close.
+to close. (If the browser never showed Spot On after you started
+it, Spot On also stops by itself after 5 minutes.)
 
 To use Spot On again, double-click start-dxspots again.
 

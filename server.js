@@ -21,6 +21,13 @@ const DAY_MS  = 24 * HOUR_MS;
 const DEFAULT_PORT = 3000;
 const PORT = Number(process.env.SPOTON_PORT) || DEFAULT_PORT;
 const HOST = process.env.SPOTON_HOST || '127.0.0.1';
+const APP_ID = 'spot-on';                      // GET /api/ping answers { app: APP_ID, pid }
+
+// Started by start-dxspots.vbs (it sets SPOTON_LAUNCHED=1): a server that no browser ever connects to
+// within this time stops by itself, so a hidden server is never left running for nothing. Someone
+// running `node server.js` by hand is not affected.
+const LAUNCHED_BY_LAUNCHER       = process.env.SPOTON_LAUNCHED === '1';
+const LAUNCH_NO_BROWSER_EXIT_MS  = 5 * 60 * 1000;
 
 const DEDUP_WINDOW_MS = 2 * HOUR_MS;        // 2-hour dedup window covers full HTTP backlog
 const DEDUP_PURGE_MS  = 5 * 60 * 1000;      // how often expired dedup entries are dropped
@@ -55,6 +62,7 @@ const SPOT_FREQ_MIN_KHZ       = 100;
 const SPOT_FREQ_MAX_KHZ       = 1300000;       // up to the 23 cm band
 const SPOT_FUTURE_LEEWAY_MS   = 15 * 60 * 1000;   // a spotter's clock may run this far ahead of ours
 const SPOTS_BACKLOG_MAX       = 1000;          // recent spots replayed to a browser that (re)connects
+const BOOT_ID = crypto.randomUUID();           // this server start; sent with the backlog
 
 // Background fetches (solar, news, contests, skimmer list, nets): after a FAILED fetch try again
 // after these delays, then fall back to the normal interval. Never faster: sites ask not to be hammered.
@@ -94,6 +102,7 @@ const WS_MAX_PAYLOAD_BYTES     = 64 * 1024;    // browser -> server messages are
 const THROTTLED_MESSAGE        = 'Refreshed a moment ago — please wait a minute.';
 const NETS_MANUAL_REFRESH_MIN_MS     = 60000;
 const SKIMMERS_MANUAL_REFRESH_MIN_MS = 60000;
+const REFRESH_RETRY_GUARD_MS         = 10000;  // after a FAILED manual refresh, another is allowed this soon
 
 // Active Nets
 const NETFINDER_START_DELAY_MS = 5000;
@@ -106,6 +115,8 @@ const NET_ASSUMED_LENGTH_MS    = HOUR_MS;         // a scheduled net is taken to
 const NET_UPCOMING_WINDOW_MS   = 4 * HOUR_MS;     // "Coming Soon": starts within this time
 const NET_FREQ_MHZ_BELOW       = 1000;            // a listed frequency under this is MHz, not kHz
 const NET_LAYOUT_UNKNOWN_MSG   = 'No nets could be read from the page (page layout not recognized). Showing the last list that loaded.';
+const SE_LAYOUT_UNKNOWN_MSG    = 'No events could be read from the page (page layout not recognized — the site may have changed).';
+const SKIMMER_LAYOUT_UNKNOWN_MSG = 'No skimmers could be read from the page (page layout not recognized — the site may have changed).';
 
 // Special Events titles cut from long descriptions
 const SE_TITLE_MAX_CHARS       = 90;
@@ -345,8 +356,9 @@ function tryParseSpot(rawLine) {
 // sourceStates: name -> { type, config, socket?, buffer?, loginTimer?, pollTimer?, status }
 const sourceStates = new Map();
 
-// Latest spot list of each running JSON-API source (POTA): src -> { message, spots }. Each source
-// keeps its own list and browsers get the union, so two POTA sources never overwrite each other.
+// Latest spot list of each JSON-API source (POTA): src -> { message, spots }. Each source keeps its
+// own list and browsers get the union, so two POTA sources never overwrite each other. A stopped
+// source's list is kept until a running source's next good poll (see stopSource).
 const jsonSpotLists = new Map();
 
 // recentSpots: dedupeKey -> spot (for cross-source dedup within DEDUP_WINDOW_MS)
@@ -750,7 +762,8 @@ function stopSource(src) {
   }
   if (src.skimmerInterval) { clearInterval(src.skimmerInterval); src.skimmerInterval = null; }
   if (src.socket)          { src.socket.destroy(); src.socket = null; }
-  jsonSpotLists.delete(src);   // a stopped POTA source's spots are no longer part of the list
+  // A stopped POTA source's last list stays (open and newly loaded pages show the same spots, with
+  // their ages) until a running source loads a fresh list, which replaces it (pollJsonSpotSource).
 }
 
 function stopAllSources() {
@@ -769,7 +782,10 @@ const isCurrentSource = src => sourceStates.get(src.config.name) === src;
 // What a telnet source is, in plain words for messages
 const telnetNoun = src => (src.type === 'rbn-telnet' ? 'the RBN server' : 'the cluster');
 const capitalize = s => s.charAt(0).toUpperCase() + s.slice(1);
-const formatDelay = ms => (ms < 2 * 60 * 1000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
+// A delay in plain words: "45 seconds", "1 minute", "10 minutes"
+const countWord   = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const formatDelay = ms => (ms < 60 * 1000 ? countWord(Math.max(1, Math.round(ms / 1000)), 'second')
+                                          : countWord(Math.round(ms / 60000), 'minute'));
 const sayTo = (srcName, line) => broadcast({ type: 'console', data: { line, parsed: false, source: srcName } });
 
 // The link to a telnet source was lost (closed, failed or silent too long). Say which source and
@@ -951,7 +967,13 @@ function plainNetError(e, what = 'site') {
     return 'The connection was dropped';
   }
   if (code === 'ERR_TLS_CERT_ALTNAME_INVALID' || /certificate/i.test(msg)) return `${capitalize(the)}'s security certificate is not valid`;
-  return msg || `${capitalize(the)} could not be reached`;
+  // Our own errors are plain Error objects with a sentence and no code: they pass through. Anything
+  // else (an unknown system code such as EACCES, an HTTP parser error, a TypeError) becomes one
+  // general sentence; the raw text goes to the server log only.
+  const ours = e instanceof Error && e.constructor === Error && !code;
+  if (ours && msg) return msg;
+  if (msg || code) console.error(`[net] ${what} error shown to the user in general words: ${code ? code + ' ' : ''}${msg}`);
+  return `${capitalize(the)} could not be reached, or it sent something unexpected`;
 }
 
 // JSON.parse for feed bodies: a page that is not JSON (an error page, HTML) becomes a plain sentence
@@ -1013,15 +1035,29 @@ function httpLog(srcName, text) {
 function reportPollError(src, e) {
   if (!isCurrentSource(src)) return;
   src.status = 'error';
-  src.detail = plainNetError(e);
+  src.detail = `${plainNetError(e)}. ${retryAfterFailedPoll(src)}`.replace(/\.\. /, '. ');
   broadcast({ type: 'error', data: { message: `${src.config.name}: ${src.detail}` } });
   broadcastCompositeStatus();
+}
+
+// A failed poll of any polled source is tried again soon — FETCH_RETRY_DELAYS_MS (1, 2, 5, 10
+// minutes, then every 10 minutes until one succeeds), never later than its normal interval — so one
+// short network stall does not leave a 6-hourly source failed for 6 hours. Sets src.retryAt (read by
+// runPollLoop and the status message) and returns "Trying again in …." for the message.
+function retryAfterFailedPoll(src) {
+  src.failedPolls = (src.failedPolls || 0) + 1;
+  const step  = FETCH_RETRY_DELAYS_MS[Math.min(src.failedPolls, FETCH_RETRY_DELAYS_MS.length) - 1];
+  const delay = Math.min(step, src.config.pollSeconds * 1000);
+  src.retryAt = Date.now() + delay;
+  return `Trying again in ${formatDelay(delay)}.`;
 }
 
 // A poll succeeded: the source is live again
 function markPollOk(src) {
   src.status = 'live';
   src.detail = '';
+  src.failedPolls = 0;
+  src.retryAt = 0;
   broadcastCompositeStatus();
 }
 
@@ -1141,6 +1177,9 @@ async function pollJsonSpotSource(srcName) {
     if (rawSpots.length && !parsed.length) {
       throw new Error(`${api.label} feed returned ${rawSpots.length} entries but none were readable spots — the feed may have changed`);
     }
+    for (const [other, list] of jsonSpotLists) {
+      if (list.message === api.message && !isCurrentSource(other)) jsonSpotLists.delete(other);   // stopped sources' old lists
+    }
     jsonSpotLists.set(src, { message: api.message, spots: parsed });
     broadcast({ type: api.message, data: jsonSpotUnion(api.message) });
     markPollOk(src);
@@ -1162,6 +1201,9 @@ function pollerFor(type) {
 // Poll, then schedule the next poll — for as long as this exact source instance is running.
 // The identity check stops a poll that finishes after Disconnect/Connect from starting a
 // second, never-cancelled timer chain.
+// After a failed poll the next one comes sooner (retryAfterFailedPoll). Returns true when the poll
+// succeeded. A manual refresh runs it too: any timer already set is replaced, so there is only ever
+// one chain per source.
 async function runPollLoop(src) {
   try {
     await pollerFor(src.type)(src.config.name);
@@ -1170,8 +1212,12 @@ async function runPollLoop(src) {
     // bad poll is shown to the user and the next poll still happens.
     reportPollError(src, e);
   }
-  if (!isCurrentSource(src)) return;
-  src.pollTimer = setTimeout(() => runPollLoop(src), src.config.pollSeconds * 1000);
+  if (!isCurrentSource(src)) return false;
+  const failed = src.status === 'error';
+  const delay = failed && src.retryAt ? Math.max(0, src.retryAt - Date.now()) : src.config.pollSeconds * 1000;
+  clearTimeout(src.pollTimer);
+  src.pollTimer = setTimeout(() => runPollLoop(src), delay);
+  return !failed;
 }
 
 function startPolledSource(config) {
@@ -1796,7 +1842,7 @@ async function pollSeSource(srcName) {
     const { events, parsed, rejectReasons } = await SE_FETCHERS[src.type](src, srcName);
     if (!isCurrentSource(src)) return;   // stopped (Disconnect) while the pages were loading
     // A page that yields no rows at all means the site layout changed — keep the cached events
-    if (!parsed) throw new Error('page layout not recognized (0 entries found)');
+    if (!parsed) throw new Error(SE_LAYOUT_UNKNOWN_MSG);
     const rejected = Object.values(rejectReasons).reduce((a, n) => a + n, 0);
     Object.assign(h, { status: 'OK', lastRefresh: Date.now(), parsed, accepted: events.length,
                        rejected, rejectReasons, error: '', durationMs: Date.now() - h.lastAttempt });
@@ -1805,16 +1851,17 @@ async function pollSeSource(srcName) {
     specialEvents = mergeAllSpecialEvents();
     specialEventsLastRefresh = Date.now();
     rescanRecentSpotsForSe();
-    src.status = 'live';
+    Object.assign(src, { status: 'live', detail: '', failedPolls: 0, retryAt: 0 });
   } catch (e) {
     if (!isCurrentSource(src)) return;   // a stopped source reports nothing
     // Fault tolerance: keep showing cached events from this source, flag it in Source Health
-    const why = e.message || e.code || 'site could not be reached';
-    Object.assign(h, { status: specialEventsBySource.has(srcName) ? 'STALE' : 'FAILED',
-                       error: why, durationMs: Date.now() - h.lastAttempt });
+    const cached = specialEventsBySource.has(srcName);
+    const why = plainNetError(e) + (e.message === SE_LAYOUT_UNKNOWN_MSG && cached ? ' Showing the last list that loaded.' : '');
+    Object.assign(h, { status: cached ? 'STALE' : 'FAILED', error: why, durationMs: Date.now() - h.lastAttempt });
     httpLog(srcName, `Error: ${why}`);
     src.status = 'error';
-    broadcast({ type: 'error', data: { message: `${srcName}: ${why}` } });
+    src.detail = `${why.replace(/\.$/, '')}. ${retryAfterFailedPoll(src)}`;
+    broadcast({ type: 'error', data: { message: `${srcName}: ${src.detail}` } });
   }
   broadcastSeState();
   broadcastCompositeStatus();
@@ -1871,7 +1918,7 @@ function loadEnvFile() {
     const text = fs.readFileSync(ENV_FILE, 'utf8');
     const unreadable = [];
     text.split('\n').forEach((line, i) => {
-      const m = /^([A-Z_]+)=(.*)$/.exec(line.trim());
+      const m = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(line.trim());
       if (m) process.env[m[1]] = m[2];
       else if (line.trim() && !line.trim().startsWith('#')) unreadable.push(i + 1);
     });
@@ -2326,7 +2373,6 @@ function startSource(config, callsign) {
 // --- Express app ---
 
 const app = express();
-app.use(express.json({ limit: JSON_BODY_LIMIT }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // --- Request gate: only Spot On's own page may use the API and the WebSocket ---
@@ -2362,11 +2408,19 @@ app.use('/api', (req, res, next) => {
   }
   next();
 });
+// The body is read only after the gate: a refused request gets its 403/415, never a 400/413 about its body
+app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
-// One throttle per manual-refresh route: busy() is true within minMs of the last mark()
+// One throttle per manual-refresh route: busy() is true within minMs of the last mark(). A refresh
+// that then failed calls failed(): the site was not loaded, so a retry is allowed after only
+// REFRESH_RETRY_GUARD_MS (a short guard against a stuck button), not the full minMs.
 function makeThrottle(minMs) {
-  let lastAt = 0;
-  return { busy: () => Date.now() - lastAt < minMs, mark: () => { lastAt = Date.now(); } };
+  let lastAt = 0, waitMs = minMs;
+  return {
+    busy:   () => Date.now() - lastAt < waitMs,
+    mark:   () => { lastAt = Date.now(); waitMs = minMs; },
+    failed: () => { waitMs = Math.min(minMs, REFRESH_RETRY_GUARD_MS); },
+  };
 }
 
 app.post('/api/connect', (req, res) => {
@@ -2434,6 +2488,12 @@ app.post('/api/source/stop', (req, res) => {
   sourceStates.delete(name);
   broadcastCompositeStatus();
   res.json({ status: 'stopped' });
+});
+
+// Identifies this server to the launcher, which stops an old copy only when it answers as Spot On
+// (and then only that process, by its pid) — never another program that happens to hold the port.
+app.get('/api/ping', (_req, res) => {
+  res.json({ app: APP_ID, pid: process.pid });
 });
 
 app.get('/api/qrz/status', (_req, res) => {
@@ -2600,19 +2660,16 @@ app.get('/api/special-events', (_req, res) => {
   res.json(seStatePayload());
 });
 
-let seManualThrottleAt = 0;
+const seRefreshThrottle = makeThrottle(SE_MANUAL_REFRESH_MIN_MS);
 
 app.post('/api/special-events/refresh', async (_req, res) => {
-  const now = Date.now();
-  if (now - seManualThrottleAt < SE_MANUAL_REFRESH_MIN_MS) {
-    return res.status(429).json({ error: THROTTLED_MESSAGE });
-  }
-  let found = false;
-  for (const [name, src] of sourceStates) {
-    if (isSeSourceType(src.type)) { pollSeSource(name); found = true; }
-  }
-  if (!found) return res.status(400).json({ error: 'No active special events source — connect first' });
-  seManualThrottleAt = now;
+  if (seRefreshThrottle.busy()) return res.status(429).json({ error: THROTTLED_MESSAGE });
+  // Each source polls now and its timer restarts from this poll (soon again if it fails)
+  const polls = [...sourceStates.values()].filter(src => isSeSourceType(src.type)).map(runPollLoop);
+  if (!polls.length) return res.status(400).json({ error: 'No Special Events source is running. Press Connect first.' });
+  seRefreshThrottle.mark();
+  Promise.all(polls).then(results => { if (results.includes(false)) seRefreshThrottle.failed(); },
+                          e => console.error('[se] refresh error:', e.message));
   res.json({ status: 'refreshing' });
 });
 
@@ -2621,7 +2678,8 @@ const skimmersRefreshThrottle = makeThrottle(SKIMMERS_MANUAL_REFRESH_MIN_MS);
 app.post('/api/rbn/refresh-skimmers', (_req, res) => {
   if (skimmersRefreshThrottle.busy()) return res.status(429).json({ error: THROTTLED_MESSAGE });
   skimmersRefreshThrottle.mark();
-  pollRbnSkimmers();   // re-read the RBN skimmer directory (locations)
+  // re-read the RBN skimmer directory (locations); pollRbnSkimmers reports its own failure and answers 0
+  pollRbnSkimmers().then(count => { if (!count) skimmersRefreshThrottle.failed(); });
   let count = 0;
   for (const [name, src] of sourceStates) {
     if (src.type === 'rbn-telnet' && src.status === 'live') {
@@ -2706,7 +2764,7 @@ function parseRbnSkimmerPage(html) {
 async function pollRbnSkimmers() {
   try {
     const list = parseRbnSkimmerPage(await httpGet(RBN_SKIMMER_URL));
-    if (!list.length) throw new Error('page layout not recognized (0 skimmers found)');
+    if (!list.length) throw new Error(SKIMMER_LAYOUT_UNKNOWN_MSG);
     rbnSkimmers = list;
     rbnSkimmersLastFetch = Date.now();
     httpLog('RBN Skimmers', `Skimmer directory loaded: ${list.length} skimmers with locations`);
@@ -2805,15 +2863,43 @@ function modeFromText(text) {
   return '';
 }
 
+// The frequency in a net listing's text, in kHz (null when there is none). The number may sit inside
+// other words ("W3QV Repeater 147.030 MHz"): a number followed by MHz or kHz is preferred and its
+// unit is used; otherwise the first stand-alone number (not part of a callsign such as W3QV) counts.
+// Without a unit, listings mix MHz (3.961, 443.325) and kHz (3930); no net runs below 1000 kHz, so a
+// number under NET_FREQ_MHZ_BELOW is MHz. "14,250" is fourteen thousand two hundred fifty.
 function parseFreqKhz(text) {
   if (!text) return null;
-  const s = String(text).replace(/[, ]/g, '').trim();
-  const n = parseFloat(s);
-  if (isNaN(n) || n <= 0) return null;
-  // Net listings mix MHz (3.961, 443.325) and kHz (3930). No net runs below
-  // 1000 kHz, so a number under NET_FREQ_MHZ_BELOW is MHz.
-  if (n < NET_FREQ_MHZ_BELOW) return Math.round(n * 1000 * 10) / 10;
-  return n; // already kHz
+  const s = String(text).replace(/(\d),(\d{3})(?!\d)/g, '$1$2');
+  const withUnit = /(?<![\w.])(\d+(?:\.\d+)?)\s*(mhz|khz)\b/i.exec(s);
+  const bare     = withUnit ? null : /(?<![\w.])(\d+(?:\.\d+)?)(?![\w.])/.exec(s);
+  const n = parseFloat((withUnit || bare || [])[1]);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const isMhz = withUnit ? /^mhz$/i.test(withUnit[2]) : n < NET_FREQ_MHZ_BELOW;
+  return isMhz ? Math.round(n * 1000 * 10) / 10 : n;
+}
+
+// A band as a listing writes it ("2 Meters", "70 cm", "20m") in the app's own band names ("2m",
+// "70cm"); text that is not one of those bands is kept as written ("Internet", "1.25 Meters").
+function netBandName(text) {
+  const raw = String(text || '').trim();
+  const m = /^(\d+(?:\.\d+)?)\s*(m|meters?|metres?|cm|centimeters?|centimetres?)$/i.exec(raw);
+  if (!m) return raw;
+  const name = m[1] + (/^c/i.test(m[2]) ? 'cm' : 'm');
+  return BANDS.some(([, , b]) => b === name) ? name : raw;
+}
+
+// Band of a listed net: from its frequency when that is inside a band, else the listing's band text
+function netBand(freqKhz, bandText) {
+  const fromFreq = freqKhz ? freqToBand(freqKhz) : 'unknown';
+  return fromFreq !== 'unknown' ? fromFreq : netBandName(bandText);
+}
+
+// NetLogger names its own servers ("NETLOGGER", "NETLOGGER3") where other listings give a place.
+// That is not a location, so it is left out.
+function netLocation(text) {
+  const t = String(text || '').trim();
+  return /^net\s*logger\s*\d*$/i.test(t) ? '' : t;
 }
 
 function makeNetId(source, name, freq) {
@@ -2849,14 +2935,14 @@ function parseNetLoggerHtml(html) {
             name,
             frequency:    freqText,
             frequencyKhz: freqKhz,
-            band:         freqKhz ? freqToBand(freqKhz) : (r.Band || r.band || ''),
+            band:         netBand(freqKhz, r.Band || r.band),
             mode:         mode || modeFromText(r.Band || ''),
             status:       'ACTIVE',
             startUtc:     r.StartTime || r.start_time || r.StartUTC || null,
             elapsed:      r.Elapsed || r.elapsed || '',
             subscribers:  parseInt(r.Subscribers || r.subscribers || 0, 10) || null,
             openedBy:     (r.OpenedBy || r.opened_by || r.NetControl || '').trim(),
-            location:     (r.Server || r.server || r.Location || '').trim(),
+            location:     netLocation(r.Location || r.location || r.Server || r.server),
             description:  (r.Description || r.description || '').trim(),
             favorite:     false,
             confidence:   1.00,
@@ -2927,14 +3013,14 @@ function parseNetLoggerHtml(html) {
         name:         name.trim(),
         frequency:    freqText,
         frequencyKhz: freqKhz,
-        band:         freqKhz ? freqToBand(freqKhz) : '',
+        band:         netBand(freqKhz, get('band')),
         mode:         modeFromText(get('mode') || ''),
         status:       'ACTIVE',
         startUtc:     get('start', 'time', 'utc') || null,
         elapsed:      get('elapsed') || '',
         subscribers:  parseInt(get('sub', 'member', 'count') || 0, 10) || null,
         openedBy:     (get('opened', 'control', 'by') || '').trim(),
-        location:     (get('server', 'location', 'cluster') || '').trim(),
+        location:     netLocation(get('location', 'server', 'cluster')),
         description:  '',
         favorite:     false,
         confidence:   1.00,
@@ -2990,10 +3076,14 @@ function parseNetFinderHtml(html) {
   const now  = Date.now();
   const seen = new Set();
 
+  let unreadable = 0;
+
   const tableRe   = /<table[^>]*>([\s\S]*?)<\/table>/gi;
   let tableMatch;
 
-  // Parse every table; each row is classified by its start time
+  // Only schedule tables ("Nets Happening Now", "Upcoming Nets"): their header names the net, its
+  // start time and its frequency. Other tables on the page ("Recently Added Nets": Name / Added By)
+  // are not schedules and are skipped. Each row is classified by its start time.
   while ((tableMatch = tableRe.exec(html)) !== null) {
     const tableHtml = tableMatch[1];
     const rowRe     = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
@@ -3003,13 +3093,15 @@ function parseNetFinderHtml(html) {
 
     while ((rowMatch = rowRe.exec(tableHtml)) !== null) {
       const rowHtml = rowMatch[1];
-      if (/<th[^>]*>/i.test(rowHtml) && !headerFound) {
+      if (/<th[\s>]/i.test(rowHtml) && !headerFound) {
         const thRe = /<th[^>]*>([\s\S]*?)<\/th>/gi;
         let thM;
         while ((thM = thRe.exec(rowHtml)) !== null) {
           headers.push(stripHtml(thM[1]).toLowerCase().replace(/\s+/g, ' ').trim());
         }
         headerFound = true;
+        const has = re => headers.some(h => re.test(h));
+        if (!(has(/name|\bnet\b/) && has(/start|time/) && has(/freq/))) break;   // not a schedule table
         continue;
       }
       if (!headerFound) continue;
@@ -3032,11 +3124,14 @@ function parseNetFinderHtml(html) {
       const freqText = get('freq', 'frequency', 'khz') || '';
       const freqKhz  = parseFreqKhz(freqText);
       const startStr = get('start', 'time', 'utc') || '';
+      const startMs  = netFinderStartMs(startStr, now);
+      // A row with neither a readable start time nor a readable frequency tells the user nothing
+      // they could tune to: counted as unreadable (Source Health "rejected"), never listed
+      if (startMs === null && !freqKhz) { unreadable++; continue; }
       const key      = `nf-${name}-${freqText}`;
       if (seen.has(key)) continue;
       seen.add(key);
 
-      const startMs = netFinderStartMs(startStr, now);
       const status  = netStatusAt(startMs, now);
 
       nets.push({
@@ -3046,7 +3141,7 @@ function parseNetFinderHtml(html) {
         name:         name.trim(),
         frequency:    freqText,
         frequencyKhz: freqKhz,
-        band:         freqKhz ? freqToBand(freqKhz) : (get('band') || ''),
+        band:         netBand(freqKhz, get('band')),
         mode:         modeFromText(get('mode') || ''),
         status,
         startUtc:     startStr || null,
@@ -3054,7 +3149,7 @@ function parseNetFinderHtml(html) {
         elapsed:      '',
         subscribers:  null,
         openedBy:     (get('control', 'ncs', 'opened') || '').trim(),
-        location:     (get('location', 'region', 'repeater') || '').trim(),
+        location:     netLocation(get('location', 'region', 'repeater')),
         description:  (get('desc', 'info', 'notes') || '').trim(),
         favorite:     false,
         confidence:   status === 'HAPPENING_NOW' ? 0.80 : 0.75,
@@ -3062,6 +3157,7 @@ function parseNetFinderHtml(html) {
       });
     }
   }
+  nets.unreadable = unreadable;   // rows that could not be read, for Source Health
   return nets;
 }
 
@@ -3163,8 +3259,8 @@ function markNetSourceFailed(key, why, cache) {
   console.error(`[nets] ${key} refresh failed: ${why}`);
 }
 
-function markNetSourceOk(key, count) {
-  Object.assign(netSourceHealth[key], { parsed: count, accepted: count, rejected: 0, error: null,
+function markNetSourceOk(key, count, unreadable = 0) {
+  Object.assign(netSourceHealth[key], { parsed: count + unreadable, accepted: count, rejected: unreadable, error: null,
                                         status: 'OK', lastRefresh: Date.now() });
 }
 
@@ -3195,12 +3291,15 @@ async function pollNetFinder() {
   try {
     const nets = parseNetFinderHtml(await httpGet(NETFINDER_URL));
     if (!nets.length) throw new Error(NET_LAYOUT_UNKNOWN_MSG);   // keep the last good list
-    markNetSourceOk('netfinder', nets.length);
+    markNetSourceOk('netfinder', nets.length, nets.unreadable);
     netfinderCache = nets;
   } catch (e) {
-    // Scheduled nets keep moving through the week, so their status is worked out again from the start time
-    netfinderCache = netfinderCache.map(n => ({ ...n, stale: true, status: netStatusAt(n.startMs),
-                                               confidence: Math.max(0.50, n.confidence - 0.10) }));
+    // Scheduled nets keep moving through the week, so each one's next start is worked out again from
+    // its day/time text (a start fixed when the page was read would stay in the past for good)
+    netfinderCache = netfinderCache.map(n => {
+      const startMs = n.startUtc ? netFinderStartMs(n.startUtc) : n.startMs;
+      return { ...n, stale: true, startMs, status: netStatusAt(startMs), confidence: Math.max(0.50, n.confidence - 0.10) };
+    });
     markNetSourceFailed('netfinder', e.message || e.code || 'site could not be reached', netfinderCache);
   }
   broadcastNets();
@@ -3270,8 +3369,14 @@ app.post('/api/nets/refresh', (_req, res) => {
   if (!netsConfig.enabled) return res.status(400).json({ error: 'Active Nets disabled' });
   if (netsRefreshThrottle.busy()) return res.status(429).json({ error: THROTTLED_MESSAGE });
   netsRefreshThrottle.mark();
-  // Both polls record their own failures in Source Health; this only catches the unexpected
+  // Both polls record their own failures in Source Health; a site that did not load allows an
+  // early retry. The catch is only for the unexpected.
   Promise.all([pollNetLogger(), pollNetFinder()])
+    .then(() => {
+      const failed = (netsConfig.netloggerEnabled && netSourceHealth.netlogger.status !== 'OK') ||
+                     (netsConfig.netfinderEnabled && netSourceHealth.netfinder.status !== 'OK');
+      if (failed) netsRefreshThrottle.failed();
+    })
     .catch(e => console.error('[nets] refresh error:', e.message));
   res.json({ status: 'refreshing' });
 });
@@ -3285,7 +3390,6 @@ app.post('/api/nets/refresh', (_req, res) => {
 const newsBySource = new Map();   // feed key -> article[] (last good copy)
 const newsHealth   = new Map();   // feed key -> { name, role, status, lastRefresh, items, error }
 let newsLastRefresh = 0;
-let newsManualThrottleAt = 0;
 
 const NAMED_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '…',
                          ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”' };
@@ -3445,13 +3549,13 @@ function startNewsPolling() {
   keepFetching('news', pollNews, NEWS_POLL_MS, () => [...newsHealth.values()].some(h => h.error));
 }
 
+const newsRefreshThrottle = makeThrottle(NEWS_MANUAL_REFRESH_MIN_MS);
+
 app.post('/api/news/refresh', (_req, res) => {
-  const now = Date.now();
-  if (now - newsManualThrottleAt < NEWS_MANUAL_REFRESH_MIN_MS) {
-    return res.status(429).json({ error: THROTTLED_MESSAGE });
-  }
-  newsManualThrottleAt = now;
-  pollNews();   // never rejects: each feed handles its own errors
+  if (newsRefreshThrottle.busy()) return res.status(429).json({ error: THROTTLED_MESSAGE });
+  newsRefreshThrottle.mark();
+  // never rejects: each feed handles its own errors; a feed that did not load allows an early retry
+  pollNews().then(() => { if ([...newsHealth.values()].some(h => h.error)) newsRefreshThrottle.failed(); });
   res.json({ status: 'refreshing' });
 });
 
@@ -3711,7 +3815,7 @@ function dmrStreamDown(sock, why) {
   dmrActive.clear();                         // their ends can no longer be seen
   Object.assign(dmrHealth, { status: 'DOWN', error: why });
   console.error(`[dmr] stream lost: ${why}; retrying in ${Math.round(dmrReconnectDelay / 1000)} s`);
-  httpLog('DMR', `${DMR_NETWORK_NAME} activity stream not connected: ${why}. Retrying in ${Math.round(dmrReconnectDelay / 1000)} s`);
+  httpLog('DMR', `${DMR_NETWORK_NAME} activity stream not connected: ${why}. Trying again in ${formatDelay(dmrReconnectDelay)}.`);
   clearTimeout(dmrReconnectTimer);
   dmrReconnectTimer = setTimeout(openDmrStream, dmrReconnectDelay);
   dmrReconnectDelay = Math.min(dmrReconnectDelay * 2, DMR_RECONNECT_MAX_MS);
@@ -3727,7 +3831,7 @@ function openDmrStream() {
   dmrSocket = sock;
   const armStall = () => {
     clearTimeout(dmrStallTimer);
-    dmrStallTimer = setTimeout(() => dmrStreamDown(sock, `no data for ${DMR_STALL_MS / 1000} s`), DMR_STALL_MS);
+    dmrStallTimer = setTimeout(() => dmrStreamDown(sock, `nothing was received for ${formatDelay(DMR_STALL_MS)}`), DMR_STALL_MS);
   };
   armStall();
   sock.on('message', (data) => {
@@ -3885,13 +3989,13 @@ wss.on('connection', (ws) => {
   send('status', getCompositeStatus());
 
   // Send cached data immediately so each tab is populated before its next poll completes.
-  // Live Spots and POTA too: after a reload (or in a second window) they used to stay empty while
-  // the badge said Connected. RBN is not replayed: it refills within seconds.
-  const backlog = spotsBacklog();
-  if (backlog.length)                                send('spots_backlog', { spots: backlog });
-  const potaSpots = jsonSpotUnion('pota_refresh');
-  if (potaSpots.length)                              send('pota_refresh', potaSpots);
-  if (specialEvents.length || seSourceHealth.size)   send('special_events_refresh', seStatePayload());
+  // Live Spots, POTA and Special Events are sent even when empty: a page left open across a server
+  // restart (or a Disconnect) must end up showing the same as a freshly loaded page. The backlog
+  // carries BOOT_ID so such a page can tell a restarted server from a dropped link. RBN is not
+  // replayed: it refills within seconds.
+  send('spots_backlog', { spots: spotsBacklog(), bootId: BOOT_ID });
+  send('pota_refresh', jsonSpotUnion('pota_refresh'));
+  send('special_events_refresh', seStatePayload());
   if (rbnSkimmers.length)                            send('skimmer_list', rbnSkimmers);
   if (propData)                                      send('propagation', propData);
   if (propStatus)                                    send('propagation_status', propStatus);
@@ -3937,6 +4041,14 @@ wss.on('error', (e) => { if (e.syscall !== 'listen') console.error('[ws] server 
 server.listen(PORT, HOST, () => {
   console.log(`Spot On server running at http://localhost:${PORT} (listening on ${HOST})`);
   startBackgroundFetches();
+  if (LAUNCHED_BY_LAUNCHER) {
+    setTimeout(() => {
+      if (everHadClient) return;
+      console.log(`${new Date().toISOString()} No browser window opened Spot On within ${formatDelay(LAUNCH_NO_BROWSER_EXIT_MS)}, so it has stopped. Double-click start-dxspots to start it again.`);
+      stopAllSources();
+      process.exit(0);
+    }, LAUNCH_NO_BROWSER_EXIT_MS);
+  }
 });
 
 // Last-resort handlers. The server runs hidden (the launcher sends stderr to spoton.log), and a

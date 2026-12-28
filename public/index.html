@@ -78,6 +78,12 @@
     #clockBar > #clockBarSolar { flex-shrink: 1; min-width: 0; overflow: hidden; }
     #clockBarSolar > .prop-age { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   }
+  /* 1000–1149 px: one row is tight, so the gaps shrink and the "Solar" label goes (the metrics and
+     the warning still say what they are) so a short solar warning such as "Solar data old" fits whole */
+  @media (min-width: 1000px) and (max-width: 1149px) {
+    #clockBar { gap: 14px; }
+    #clockBarSolar .prop-label { display: none; }
+  }
   .clock-item  { color: #7eb8f7; }
   .clock-label { color: #7a9ab5; }
 
@@ -289,7 +295,7 @@
   td.source  { color: #8f9bb0; font-size: 12px; font-family: Consolas, monospace; }
   td.raw     { color: #8f9bb0; font-family: Consolas, monospace; max-width: 360px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
   /* Narrow windows: the Raw column is hidden so Source fits on screen (V07) */
-  @media (max-width: 1399px) { #spotsTable th:nth-child(10), #spotsTable td.raw { display: none; } }
+  @media (max-width: 1399px) { #spotsTable th.raw-col, #spotsTable td.raw { display: none; } }
   td.park    { color: #88aacc; font-family: Consolas, monospace; font-size: 12px; }
   td.parkname{ color: #bfc7d5; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
   td.loc     { color: #aaa; font-size: 12px; }
@@ -548,7 +554,7 @@
   .se-date-year { color:#8f9bb0; font-size:11px; }
   .se-date-approx { color:#cc9933; cursor:help; }
   .sep-supp { margin-top:8px; padding-top:6px; border-top:1px solid #223; font-size:11px; color:#BFC7D5; }
-  .sep-supp b { color:#8090b0; font-weight:600; }
+  .sep-supp b { color:#8F9BB0; font-weight:600; }
 
   /* News tab */
   #newsWrapper { flex: 1; overflow-y: auto; display: none; flex-direction: column; }
@@ -570,7 +576,7 @@
   .news-kind-show     { background: #3a2a00; color: #e0b050; }
   .news-kind-schedule { background: #262626; color: #b0b0b0; }
   .news-kind-note     { background: #262626; color: #b0b0b0; }
-  .news-score { color: #8090b0; cursor: help; border-bottom: 1px dotted #55617a; }
+  .news-score { color: #8F9BB0; cursor: help; border-bottom: 1px dotted #55617a; }
   .news-empty { padding: 14px; color: #BFC7D5; font-size: 13px; }
   .news-sources { padding: 6px 14px 12px; font-size: 11px; color: #BFC7D5; }
   .news-sources .news-src-bad { color: #ff7a6a; font-weight: 600; }
@@ -627,7 +633,7 @@
     display: flex; align-items: center; gap: 8px;
     padding: 5px 14px; background: #12122a; border-bottom: 1px solid #1e1e3a;
     border-top: 1px solid #1e1e3a; font-size: 11px; font-weight: 700;
-    color: #8090b0; text-transform: uppercase; letter-spacing: 0.04em;
+    color: #8F9BB0; text-transform: uppercase; letter-spacing: 0.04em;
     cursor: pointer; user-select: none;
   }
   .nets-section-hdr:hover { background: #16163a; }
@@ -845,7 +851,7 @@
   <div id="searchBarWrap">
     <label>Search All</label>
     <span class="input-x-wrap">
-      <input type="text" id="globalSearchInput" placeholder="callsign, park, band…">
+      <input type="text" id="globalSearchInput" placeholder="callsign, park, band…" maxlength="100">
     </span>
     <button id="btnGlobalSearch" title="Search every tab for a callsign, park, band or any word; results open on the Search tab">Search</button>
   </div>
@@ -879,7 +885,7 @@
   <label>Source</label>
   <select id="filterSource"><option value="">All Sources</option></select>
   <label>Search</label>
-  <input type="text" id="filterText" placeholder="call, comment, spotter…">
+  <input type="text" id="filterText" placeholder="call, comment, spotter…" maxlength="100">
   <label id="usSpottersLabel" title="Only show spots reported by US stations (N/W/A/K)">
     <input type="checkbox" id="filterUSSpotters"> US Spotters Only
   </label>
@@ -887,7 +893,7 @@
   <span class="filter-sep">|</span>
   <div id="qrzLookupGroup" style="display:none">
     <label>QRZ</label>
-    <input type="text" class="qrz-lookup-input" id="qrzLookupInput" placeholder="lookup…">
+    <input type="text" class="qrz-lookup-input" id="qrzLookupInput" placeholder="lookup…" maxlength="20">
     <button class="btn-qrz-inline" id="btnQrzLookup">Lookup</button>
   </div>
   <span id="spotCount" class="spot-count">0 spots</span>
@@ -906,15 +912,15 @@
     <option>FT8</option><option>FT4</option><option>Digital</option>
     <option>CW</option><option>Voice</option><option>Unknown</option>
   </select>
-  <label>Activator</label><input type="text" class="short-input" id="potaFilterActivator" placeholder="call…">
-  <label>Park</label><input type="text" class="short-input" id="potaFilterPark" placeholder="US-1234…">
-  <label>Location</label><input type="text" class="short-input" id="potaFilterLocation" placeholder="US-OH…">
-  <label>Search</label><input type="text" class="short-input" id="potaFilterText" placeholder="search…">
+  <label>Activator</label><input type="text" class="short-input" id="potaFilterActivator" placeholder="call…" maxlength="100">
+  <label>Park</label><input type="text" class="short-input" id="potaFilterPark" placeholder="US-1234…" maxlength="100">
+  <label>Location</label><input type="text" class="short-input" id="potaFilterLocation" placeholder="US-OH…" maxlength="100">
+  <label>Search</label><input type="text" class="short-input" id="potaFilterText" placeholder="search…" maxlength="100">
   <button id="potaBtnClear">Clear</button>
   <span class="filter-sep">|</span>
   <div id="potaQrzGroup" style="display:none">
     <label>QRZ</label>
-    <input type="text" class="qrz-lookup-input" id="potaQrzInput" placeholder="lookup…">
+    <input type="text" class="qrz-lookup-input" id="potaQrzInput" placeholder="lookup…" maxlength="20">
     <button class="btn-qrz-inline" id="potaBtnQrzLookup">Lookup</button>
   </div>
   <span id="potaSpotCount" class="spot-count">0 spots</span>
@@ -971,16 +977,16 @@
     <option>FT8</option><option>FT4</option><option>Digital</option>
     <option>CW</option><option>Voice</option><option>Unknown</option>
   </select>
-  <label>Heard Call</label><input type="text" class="short-input" id="rbnFilterHeard" placeholder="call…">
-  <label>Skimmer</label><input type="text" class="short-input" id="rbnFilterSkimmer" placeholder="skimmer…">
-  <label>Search</label><input type="text" class="short-input" id="rbnFilterText" placeholder="search…">
+  <label>Heard Call</label><input type="text" class="short-input" id="rbnFilterHeard" placeholder="call…" maxlength="100">
+  <label>Skimmer</label><input type="text" class="short-input" id="rbnFilterSkimmer" placeholder="skimmer…" maxlength="100">
+  <label>Search</label><input type="text" class="short-input" id="rbnFilterText" placeholder="search…" maxlength="100">
   <button id="rbnBtnClear">Clear</button>
   <button id="rbnBtnRefreshSkimmers" title="Send sh/skimmer to all running RBN sources to refresh the skimmer database">Refresh Skimmers</button>
   <button id="rbnBtnSkimmerDb" title="View the local skimmer database">Skimmer DB</button>
   <span class="filter-sep">|</span>
   <div id="rbnQrzGroup" style="display:none">
     <label>QRZ</label>
-    <input type="text" class="qrz-lookup-input" id="rbnQrzInput" placeholder="lookup…">
+    <input type="text" class="qrz-lookup-input" id="rbnQrzInput" placeholder="lookup…" maxlength="20">
     <button class="btn-qrz-inline" id="rbnBtnQrzLookup">Lookup</button>
   </div>
   <span id="rbnSpotCount" class="spot-count">0 spots</span>
@@ -1011,12 +1017,12 @@
     <option>12m</option><option>10m</option><option>6m</option><option>2m</option><option>70cm</option>
   </select>
   <label>Search</label>
-  <input type="text" id="seFilterText" placeholder="callsign, event title, location…">
+  <input type="text" id="seFilterText" placeholder="callsign, event title, location…" maxlength="100">
   <button id="seBtnClear">Clear</button>
   <span class="filter-sep">|</span>
   <div id="seQrzGroup" style="display:none">
     <label>QRZ</label>
-    <input type="text" class="qrz-lookup-input" id="seQrzInput" placeholder="lookup…">
+    <input type="text" class="qrz-lookup-input" id="seQrzInput" placeholder="lookup…" maxlength="20">
     <button class="btn-qrz-inline" id="seBtnQrzLookup">Lookup</button>
   </div>
   <span id="seEventCount" class="spot-count">0 events</span>
@@ -1058,7 +1064,7 @@
         <th data-secol="frequencies">Freq / Band</th>
         <th data-secol="qslInfo">QSL / Cert</th>
         <th>Website</th>
-        <th data-secol="source">Source</th>
+        <th data-secol="source" data-col-min="180">Source</th>
       </tr></thead>
       <tbody id="seBody"></tbody>
     </table>
@@ -1103,7 +1109,7 @@
     <option>FT8</option><option>Digital</option><option>C4FM</option><option>DMR</option><option>Echolink</option>
   </select>
   <label>Search</label>
-  <input type="text" id="netsFilterText" class="short-input" placeholder="name, freq, call…">
+  <input type="text" id="netsFilterText" class="short-input" placeholder="name, freq, call…" maxlength="100">
   <label title="Show only nets marked as favorites"><input type="checkbox" id="netsFilterFav"> Fav Only</label>
   <button id="netsBtnClear">Clear</button>
   <button id="netsBtnRefresh">Refresh</button>
@@ -1216,7 +1222,7 @@
   <label>Source</label>
   <select id="newsFilterSource"><option value="">All Sources</option></select>
   <label>Search</label>
-  <input type="text" id="newsFilterText" placeholder="headline, author, topic…">
+  <input type="text" id="newsFilterText" placeholder="headline, author, topic…" maxlength="100">
   <button id="newsBtnClear">Clear</button>
   <button id="newsBtnRefresh">Refresh</button>
   <span id="newsRefreshNote" class="refresh-note"></span>
@@ -1249,7 +1255,7 @@
 <div id="contestsFilters" class="filter-bar" style="display:none">
   <label title="Short weekly events such as one-hour club sprints"><input type="checkbox" id="contestHideWeekly"> Hide weekly mini-contests</label>
   <label>Search</label>
-  <input type="text" id="contestFilterText" placeholder="contest name, mode…">
+  <input type="text" id="contestFilterText" placeholder="contest name, mode…" maxlength="100">
   <button id="contestBtnClear">Clear</button>
   <span id="contestCount" class="spot-count"></span>
 </div>
@@ -1312,7 +1318,7 @@
 <div id="dmrFilters" class="filter-bar" style="display:none">
   <label title="Show only the talkgroups you have starred"><input type="checkbox" id="dmrFavOnly"> My talkgroups only</label>
   <label>Search</label>
-  <input type="text" id="dmrFilterText" placeholder="callsign, talkgroup…">
+  <input type="text" id="dmrFilterText" placeholder="callsign, talkgroup…" maxlength="100">
   <button id="dmrBtnClear">Clear</button>
   <span class="filter-sep">|</span>
   <label for="dmrAddTg">Add talkgroup</label>
@@ -1395,14 +1401,14 @@
     <option>Voice</option><option>Digital</option><option>CW</option>
   </select>
   <label>Station</label>
-  <input type="text" class="short-input" id="colFilterStation" placeholder="K2A…">
+  <input type="text" class="short-input" id="colFilterStation" placeholder="K2A…" maxlength="100">
   <label>Search</label>
-  <input type="text" id="colFilterText" placeholder="call, comment, spotter…">
+  <input type="text" id="colFilterText" placeholder="call, comment, spotter…" maxlength="100">
   <button id="colBtnClear">Clear</button>
   <span class="filter-sep">|</span>
   <div id="colQrzGroup" style="display:none">
     <label>QRZ</label>
-    <input type="text" class="qrz-lookup-input" id="colQrzInput" placeholder="lookup…">
+    <input type="text" class="qrz-lookup-input" id="colQrzInput" placeholder="lookup…" maxlength="20">
     <button class="btn-qrz-inline" id="colBtnQrzLookup">Lookup</button>
   </div>
   <span id="colSpotCount" class="spot-count">0 spots</span>
@@ -1416,12 +1422,12 @@
     <option>Voice</option><option>Digital</option><option>CW</option>
   </select>
   <label>Search</label>
-  <input type="text" class="short-input" id="fdFilterText" placeholder="call, comment…">
+  <input type="text" class="short-input" id="fdFilterText" placeholder="call, comment…" maxlength="100">
   <button id="fdBtnClear">Clear</button>
   <span class="filter-sep">|</span>
   <div id="fdQrzGroup" style="display:none">
     <label>QRZ</label>
-    <input type="text" class="qrz-lookup-input" id="fdQrzInput" placeholder="lookup…">
+    <input type="text" class="qrz-lookup-input" id="fdQrzInput" placeholder="lookup…" maxlength="20">
     <button class="btn-qrz-inline" id="fdBtnQrzLookup">Lookup</button>
   </div>
   <span id="fdSpotCount" class="spot-count">0 spots</span>
@@ -1440,7 +1446,7 @@
       <th data-col="comment">Comment</th>
       <th data-col="spotter">Spotter</th>
       <th data-col="sources">Source</th>
-      <th>Raw</th>
+      <th class="raw-col">Raw</th>
     </tr></thead>
     <tbody id="spotsBody"></tbody>
   </table>
@@ -1565,8 +1571,8 @@
   <div id="searchDmrNote"></div>
   <table id="searchTable">
     <thead><tr>
-      <th>Type</th><th>Time</th><th>Age</th><th>Band</th><th>Mode</th>
-      <th>Freq</th><th>Callsign</th><th>Info</th><th>Comment</th><th>Source</th>
+      <th>Type</th><th>Time</th><th data-col-min="112">Age</th><th>Band</th><th>Mode</th>
+      <th>Freq</th><th>Callsign</th><th>Info</th><th>Comment</th><th data-col-min="170">Source</th>
     </tr></thead>
     <tbody id="searchBody"></tbody>
   </table>
@@ -1649,9 +1655,9 @@
   <div id="skimmerDbModal">
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px">
       <h2 style="margin:0;color:#e6e6e6;font-size:16px">Skimmer Database</h2>
-      <span id="skimmerDbCount" style="font-size:11px;color:#888"></span>
+      <span id="skimmerDbCount" style="font-size:11px;color:#8F9BB0"></span>
     </div>
-    <div style="font-size:11px;color:#666;margin-bottom:8px">Built-in entries plus skimmers discovered via sh/skimmer. Click a column header to sort.</div>
+    <div style="font-size:11px;color:#8F9BB0;margin-bottom:8px">Built-in entries plus skimmers discovered via sh/skimmer. Click a column header to sort.</div>
     <div id="skimmerDbTableWrap">
       <table id="skimmerDbTable">
         <thead>
@@ -1691,14 +1697,14 @@
     <div id="cfgHomeCallMsg" class="cfg-msg"></div>
     <div class="field">
       <label>Home Grid</label>
-      <input type="text" id="cfgHomeGrid" placeholder="EM84" style="text-transform:uppercase" maxlength="6">
+      <input type="text" id="cfgHomeGrid" placeholder="for example EM84" style="text-transform:uppercase" maxlength="6">
       <button id="btnHomeGridQrz" type="button" title="Look up the Home Callsign on QRZ and fill in its grid square">Get from QRZ</button>
     </div>
     <div id="homeGridMsg" style="font-size:11px;color:#BFC7D5;margin:-4px 0 8px;min-height:14px">4 or 6 characters, e.g. FN20 or FN20vr. Needed for the RBN distance filters.</div>
     <h3>Clock Settings</h3>
     <div class="field">
       <label for="cfgTimezone">Time Zone</label>
-      <input type="text" id="cfgTimezone" list="cfgTimezoneList" autocomplete="off" spellcheck="false">
+      <input type="text" id="cfgTimezone" list="cfgTimezoneList" autocomplete="off" spellcheck="false" maxlength="64">
       <datalist id="cfgTimezoneList"></datalist>
     </div>
     <div id="cfgTimezoneMsg" class="cfg-msg"></div>
@@ -1717,11 +1723,11 @@
     <div id="qrzEnableHint" class="cfg-msg"></div>
     <div class="field">
       <label>QRZ Username</label>
-      <input type="text" id="cfgQrzUsername" placeholder="your callsign" autocomplete="off">
+      <input type="text" id="cfgQrzUsername" placeholder="your callsign" autocomplete="off" maxlength="64">
     </div>
     <div class="field">
       <label>QRZ Password</label>
-      <input type="password" id="cfgQrzPassword" placeholder="(leave blank to keep current)" autocomplete="new-password">
+      <input type="password" id="cfgQrzPassword" placeholder="(leave blank to keep current)" autocomplete="new-password" maxlength="128">
     </div>
     <div id="qrzMsg"></div>
     <div style="display:flex;gap:8px;margin-bottom:4px;">
@@ -1735,7 +1741,7 @@
     </div>
     <div class="field">
       <label>HRD Log Path</label>
-      <input type="text" id="cfgDupePath" placeholder="C:\Users\…\HRD My Logbook.mdb" style="font-family:Consolas,monospace;font-size:11px;">
+      <input type="text" id="cfgDupePath" placeholder="C:\Users\…\HRD My Logbook.mdb" style="font-family:Consolas,monospace;font-size:11px;" maxlength="500">
     </div>
     <div id="cfgDupePathHint" class="cfg-msg"></div>
     <div class="field">
@@ -1760,8 +1766,9 @@
     <div id="dupeMsg" style="font-size:11px;margin-bottom:6px;"></div>
     <div style="margin-bottom:4px;"><button id="btnDupeSave" class="btn-qrz-action">Save Dupe Settings</button></div>
     <h3>RBN Favorites</h3>
-    <div style="font-size:11px;color:#888;margin-bottom:6px">One callsign per line — used by the Favorites skimmer filter on the RBN tab.</div>
-    <textarea id="cfgRbnFavorites" rows="5" style="width:100%;background:#1e1e1e;color:#e6e6e6;border:1px solid #333;border-radius:3px;padding:6px;font-family:Consolas,monospace;font-size:12px;resize:vertical;box-sizing:border-box"></textarea>
+    <div style="font-size:11px;color:#BFC7D5;margin-bottom:6px">One skimmer callsign per line (for example W3LPL or KM3T-2), up to 50 — used by the Favorites skimmer filter on the RBN tab.</div>
+    <textarea id="cfgRbnFavorites" rows="5" maxlength="1000" style="width:100%;background:#1e1e1e;color:#e6e6e6;border:1px solid #333;border-radius:3px;padding:6px;font-family:Consolas,monospace;font-size:12px;resize:vertical;box-sizing:border-box"></textarea>
+    <div id="cfgRbnFavMsg" class="cfg-msg"></div>
     <h3>Spot Sources</h3>
     <div id="sourceList"></div>
     <button class="btn-add" id="btnAddSource">+ Add Source</button>
@@ -1785,7 +1792,7 @@
         </select>
       </div>
       <div id="telnetFields">
-        <div class="field"><label>Host</label><input type="text" id="srcHost" placeholder="ik4pkl.ddns.net"></div>
+        <div class="field"><label>Host</label><input type="text" id="srcHost" placeholder="ik4pkl.ddns.net" maxlength="253"></div>
         <div class="field"><label>Port</label><input type="number" id="srcPort" placeholder="7300" min="1" max="65535"></div>
       </div>
       <div id="httpFields" style="display:none">
@@ -2537,6 +2544,10 @@
   const CALLSIGN_RE = /^[A-Z0-9][A-Z0-9\/\-]{1,19}$/;
   const SOURCE_NAME_MAX_LENGTH = 60;      // as in server.js
   const SOURCE_URL_MAX_LENGTH  = 500;
+  // RBN favorite skimmers: a skimmer callsign (letters and digits with at least one digit, e.g. W3LPL)
+  // with an optional "-N" receiver number (KM3T-2); at most RBN_FAVORITES_MAX of them
+  const RBN_FAVORITE_RE   = /^(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{3,12}(-\d{1,2})?$/;
+  const RBN_FAVORITES_MAX = 50;
   const MIN_POLL_SECONDS       = 30;      // as in server.js
   const MAX_POLL_SECONDS       = 86400;   // as in server.js (24 hours)
   const HOSTNAME_RE = /^[A-Za-z0-9]([A-Za-z0-9.\-]{0,251}[A-Za-z0-9])?$/;   // as in server.js
@@ -2551,6 +2562,11 @@
   function loadJsonObject(key) {
     const v = readJson(key);
     return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  }
+  // A saved "on" switch: true, or the forms an older version or a hand edit may have left
+  // ("true", 1, "1", "yes", "on"); anything else is off
+  function isOnFlag(v) {
+    return v === true || v === 1 || (typeof v === 'string' && ['true', '1', 'yes', 'on'].includes(v.trim().toLowerCase()));
   }
   // A saved source is usable when it has a name, a type and an address; anything else is dropped
   function isUsableSource(s) {
@@ -2567,7 +2583,7 @@
         localStorage.setItem(KEY_SOURCES_VER, String(SOURCES_VER));
         return structuredClone(DEFAULT_SOURCES);
       }
-      const usable = saved.filter(isUsableSource).map(s => ({ ...s, enabled: s.enabled === true }));
+      const usable = saved.filter(isUsableSource).map(s => ({ ...s, enabled: isOnFlag(s.enabled) }));
       if (!usable.length) {
         // Nothing readable is left: start again from the standard list rather than from nothing
         localStorage.setItem(KEY_SOURCES, JSON.stringify(DEFAULT_SOURCES));
@@ -2610,7 +2626,9 @@
   function saveHomeStation(c,g) { localStorage.setItem(KEY_HOME_CALL, c); localStorage.setItem(KEY_HOME_GRID, g); }
   function loadRbnFavorites()   {
     const v = readJson(KEY_RBN_FAVS);
-    return Array.isArray(v) ? v.filter(s => typeof s === 'string').map(s => s.trim().toUpperCase()).filter(Boolean) : [];
+    return Array.isArray(v)
+      ? v.filter(s => typeof s === 'string').map(s => s.trim().toUpperCase()).filter(s => RBN_FAVORITE_RE.test(s)).slice(0, RBN_FAVORITES_MAX)
+      : [];
   }
   function saveRbnFavorites(a)  { localStorage.setItem(KEY_RBN_FAVS, JSON.stringify(a)); }
 
@@ -2820,7 +2838,11 @@
     runningSourceNames = new Set(sourceNames(data && data.running));
     if (currentTab === 'rbn') renderRbnControls();
     const connected = sourceNames(data && data.connected).join(', ');
-    const errored   = sourceNames(data && data.errored).join(', ');
+    const erroredNames = sourceNames(data && data.errored);
+    const errored   = erroredNames.join(', ');
+    // Why each failing source is not working (the server keeps retrying them): one line each in the tooltip
+    const details = data && data.details && typeof data.details === 'object' ? data.details : {};
+    const reasons = erroredNames.map(n => details[n] ? `${n}: ${details[n]}` : n).join('\n');
     switch (status) {
       case 'connected':
         badge.textContent = connected ? `Connected: ${connected}` : 'Connected';
@@ -2829,16 +2851,20 @@
         badge.textContent = 'Connecting…';
         btnConnect.disabled = true; btnDisconnect.disabled = false; break;
       case 'partial':
-        badge.textContent = `Partial — Error: ${errored || 'unknown'}`;
+        badge.textContent = `Connected — not working: ${errored || 'one source'}`;
         btnConnect.disabled = true; btnDisconnect.disabled = false; break;
       case 'error':
-        badge.textContent = errored ? `Error: ${errored}` : 'Error';
-        btnConnect.disabled = false; btnDisconnect.disabled = true; break;
+        badge.textContent = errored ? `Not working: ${errored}` : 'Not working';
+        // Failing sources are still being retried by the server, so Disconnect must be able to stop
+        // them. With no list (the page has lost the server) there is nothing Disconnect could reach.
+        btnConnect.disabled = false; btnDisconnect.disabled = !erroredNames.length; break;
       default:
         badge.textContent = 'Disconnected';
         btnConnect.disabled = false; btnDisconnect.disabled = true;
     }
-    badge.title = badge.textContent;   // full text on hover when the badge is cut short
+    // Full text on hover when the badge is cut short, with the reasons when sources are failing
+    badge.title = reasons && (status === 'partial' || status === 'error')
+      ? `${badge.textContent}\n\n${reasons}` : badge.textContent;
   }
 
   // --- WebSocket ---
@@ -2851,7 +2877,7 @@
       try { msg = JSON.parse(evt.data); }
       catch (e) { console.warn('Ignored a server message that was not valid JSON:', e.message); return; }
       if      (msg.type === 'spot')         { addSpot(msg.data); }
-      else if (msg.type === 'spots_backlog') { const d = msg.data || msg; addSpotsBacklog(Array.isArray(d) ? d : d.spots); }
+      else if (msg.type === 'spots_backlog') { const d = msg.data || msg; noteServerBoot(d && d.bootId); addSpotsBacklog(Array.isArray(d) ? d : d.spots); }
       else if (msg.type === 'spot_update')  { updateSpotSources(msg.data.id, msg.data.sources); }
       else if (msg.type === 'pota_refresh') { potaSpots = msg.data || []; if (currentTab === 'pota') renderPotaTable(); else document.getElementById('potaSpotCount').textContent = `${potaSpots.length} spots`; }
       else if (msg.type === 'se_loading')          { markSeLoading(msg.data.source); if (currentTab === 'se') renderSeTable(); }
@@ -2906,6 +2932,30 @@
     return out + esc(s.slice(last));
   }
 
+  // A failed request as a sentence for the user. fetch() throws a TypeError ("Failed to fetch") only
+  // when the server cannot be reached at all; anything else carries the server's own explanation.
+  const SERVER_DOWN_TEXT = "Spot On's server is not running. Close this tab and start Spot On again.";
+  // `prefix` ("Not saved: ") goes before the server's explanation, not before SERVER_DOWN_TEXT.
+  function plainError(e, prefix = '') {
+    if (e instanceof TypeError) return SERVER_DOWN_TEXT;
+    return prefix + String((e && e.message) || e || 'Something went wrong.');
+  }
+  // Typed text repeated in a message, cut short so a pasted page of text cannot flood the dialog
+  const ECHO_MAX_CHARS = 30;
+  function clipText(text, max = ECHO_MAX_CHARS) {
+    const s = String(text ?? '');
+    return s.length > max ? s.slice(0, max) + '…' : s;
+  }
+
+  // GET JSON. Throws with the server's explanation (or SERVER_DOWN_TEXT through plainError) on failure.
+  async function getJson(url) {
+    const r = await fetch(url);
+    let data = {};
+    try { data = await r.json(); } catch (_) { /* no JSON body: the status code below tells the story */ }
+    if (!r.ok) throw new Error(data.error || `Spot On's server could not do that (error ${r.status}). Try again; if it keeps happening, restart Spot On.`);
+    return data;
+  }
+
   // POST JSON and return the parsed answer. Throws with the server's own explanation when the
   // request is refused, so callers can show the user what went wrong instead of assuming success.
   async function postJson(url, body) {
@@ -2915,7 +2965,7 @@
     });
     let data = {};
     try { data = await r.json(); } catch (_) { /* no JSON body: the status code below tells the story */ }
-    if (!r.ok) throw new Error(data.error || `Server answered ${r.status}`);
+    if (!r.ok) throw new Error(data.error || `Spot On's server could not do that (error ${r.status}). Try again; if it keeps happening, restart Spot On.`);
     return data;
   }
 
@@ -2999,8 +3049,20 @@
     tr.innerHTML = `<td colspan="${colspan}" class="empty-state">${esc(text)}</td>`;
     return tr;
   }
+  // After Connect with every source failing (status 'error'): which could not be reached and why.
+  // The server keeps retrying them, so this says so instead of asking for Connect again. '' otherwise.
+  function feedsFailingText() {
+    if (!ws || ws.readyState !== WebSocket.OPEN || !statusData || statusData.status !== 'error') return '';
+    const names = (Array.isArray(statusData.errored) ? statusData.errored : []).map(n => String(n && n.name || n)).filter(Boolean);
+    if (!names.length) return '';
+    const details = statusData.details && typeof statusData.details === 'object' ? statusData.details : {};
+    const reason = String(details[names[0]] || '').replace(/\s*Trying again in [^.]*\.?\s*$/i, '').replace(/[.\s]+$/, '');
+    return `Spot On could not reach ${names.join(', ')}${reason ? ` (${reason})` : ''}. It keeps trying — spots will appear here as soon as a source answers. Press Disconnect to stop trying.`;
+  }
   function spotsEmptyText(total) {
     if (total) return `No spots match the filters. Press Clear to see all ${total}.`;
+    const failing = feedsFailingText();
+    if (failing) return failing;
     return feedsConnected() ? 'Connected — waiting for spots…' : 'Press Connect (top left) to start receiving spots.';
   }
   function rerenderSpotTabForStatus() {
@@ -3068,6 +3130,14 @@
   // The server's recent spots, sent when this page (re)connects (oldest first, same shape as 'spot').
   // A reconnect replays spots this page already has, so those are skipped.
   function spotKey(s) { return `${s.id}|${s.call}|${s.freq}|${s.time}`; }
+  // Every server start has its own bootId (sent with the backlog). A page left open across a restart
+  // drops the old server's Live Spots, so it shows what a freshly loaded page shows: the new server's.
+  let serverBootId = '';
+  function noteServerBoot(bootId) {
+    if (!bootId) return;
+    if (serverBootId && bootId !== serverBootId) { spots.length = 0; scheduleRender(refreshSpotsView); }
+    serverBootId = bootId;
+  }
   function addSpotsBacklog(list) {
     if (!Array.isArray(list) || !list.length) return;
     const have = new Set(spots.map(spotKey));
@@ -3186,17 +3256,20 @@
     const el = document.getElementById('propAge');
     const failed = !!(propStatus && propStatus.ok === false);
     const reason = failed && propStatus.error ? String(propStatus.error) : '';
+    // Warnings are short on the bar (it shares a row with the clocks and Search All); the full
+    // sentence with the reason is the tooltip
     let text = '', warn = false, title = '';
     if (!propData) {
       if (failed || Date.now() - PAGE_OPENED_AT > PROP_WAIT_MS) {
-        text = `Solar data unavailable — ${reason || 'none has arrived from the solar data site yet'}`;
-        warn = true; title = text;
+        text = 'No solar data';
+        warn = true; title = `Solar data unavailable — ${reason || 'none has arrived from the solar data site yet'}`;
       }
     } else {
       const age = Date.now() - (propData.fetched || 0);
       if (failed || age > PROP_OLD_MS) {
-        text = `Solar data is old (last update ${hoursMinutesText(age)} ago)`;
-        warn = true; title = reason ? `${text}. The last try to update it: ${reason}` : text;
+        text = 'Solar data old';
+        const full = `Solar data is old (last update ${hoursMinutesText(age)} ago)`;
+        warn = true; title = reason ? `${full}. The last try to update it: ${reason}` : full;
       } else {
         const mins = Math.floor(age / 60000);
         text = mins < 2 ? 'just updated' : `updated ${mins}m ago`;
@@ -3545,11 +3618,9 @@
     note.textContent = '';
     let answer;
     try {
-      const r = await fetch(`/api/dmr/search?q=${encodeURIComponent(query)}`);
-      if (!r.ok) throw new Error(`server answered ${r.status}`);
-      answer = await r.json();
+      answer = await getJson(`/api/dmr/search?q=${encodeURIComponent(query)}`);
     } catch (e) {
-      if (searchQueryNow === query) note.textContent = `DMR could not be searched: ${e.message}`;
+      if (searchQueryNow === query) note.textContent = plainError(e, 'DMR could not be searched: ');
       return;
     }
     if (searchQueryNow !== query) return;      // a newer search has replaced this one
@@ -3573,7 +3644,7 @@
     const qc = (qrzEnabled || dupeEnabled) ? ' qrz-link' : '';
     if (searchResults.length === 0) {
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td colspan="10" style="text-align:center;color:#555;padding:28px;font-style:italic;">
+      tr.innerHTML = `<td colspan="10" style="text-align:center;color:#BFC7D5;padding:28px;font-style:italic;">
         ${searchEmptyText ? esc(searchEmptyText) : `Type a callsign, park, band, or any text into the "Search All" box above and press Enter or click Search.
         Results from Live Spots, POTA, RBN, Special Events, and DMR (while the DMR tab is in use) will appear here.`}
       </td>`;
@@ -3593,7 +3664,7 @@
           <td class="call${qc}" data-qrz="${esc(s._qrzCall)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s._qrzCall)}"` : ''}>${esc(s._call)}</td>
           ${s._qrzInfo ? `<td class="spotter${qc}" data-qrz="${esc(s._qrzInfo)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s._qrzInfo)}"` : ''}>${esc(s._info)}</td>` : `<td class="source">${esc(s._info)}</td>`}
           <td class="comment" title="${esc(s._comment)}">${esc(s._comment)}</td>
-          <td class="source">${esc(s._source)}</td>`;
+          <td class="source" title="${esc(s._source)}">${esc(s._source)}</td>`;
         frag.appendChild(tr);
       }
     }
@@ -3640,7 +3711,7 @@
       if (!r.ok) return { reason: `QRZ: ${d.error || 'lookup failed'}` };
       const grid = String(d.grid || '').trim();
       return GRID_RE.test(grid) ? { grid: grid.toUpperCase() } : { reason: `QRZ has no grid square for ${call}` };
-    } catch (e) { return { reason: `QRZ lookup failed (${e.message})` }; }
+    } catch (e) { return { reason: plainError(e, 'QRZ lookup failed: ') }; }
   }
 
   // askUser:false (page start) only tries the silent QRZ fill; Configure is opened for the grid
@@ -3717,7 +3788,7 @@
       const r = await fetch(`/api/qrz/lookup?call=${encodeURIComponent(call)}`);
       const d = await r.json();
       showQrzResult(call, r.ok ? d : { error: d.error || 'Lookup failed' });
-    } catch (e) { showQrzResult(call, { error: e.message }); }
+    } catch (e) { showQrzResult(call, { error: plainError(e) }); }
   }
 
   // --- Dupe Check Panel ---
@@ -3846,14 +3917,14 @@
     tbody.appendChild(frag);
   }
 
-  // Keep the panel's title bar on screen (it is the only handle to move it back)
+  // Keep the whole panel on screen when it fits; a panel taller or wider than the window keeps its
+  // top-left corner (and so its title bar, the only handle to move it) at the window's edge
   function clampDupePanel() {
     const panel = document.getElementById('dupePanel');
     if (panel.classList.contains('hidden') || !panel.style.left) return;   // still in its default corner
     const rect = panel.getBoundingClientRect();
-    const header = document.getElementById('dupePanelHeader').offsetHeight || 40;
     const left = Math.min(Math.max(0, rect.left), Math.max(0, window.innerWidth  - rect.width));
-    const top  = Math.min(Math.max(0, rect.top),  Math.max(0, window.innerHeight - header));
+    const top  = Math.min(Math.max(0, rect.top),  Math.max(0, window.innerHeight - rect.height));
     panel.style.left = left + 'px';
     panel.style.top  = top  + 'px';
   }
@@ -3897,9 +3968,7 @@
 
     // Run QRZ and dupe-check in parallel
     const [dupeResult, qrzData] = await Promise.all([
-      postJson('/api/dupe-check', body).catch(e => ({
-        error: e instanceof TypeError ? 'Spot On\'s server is not running. Close this tab and start Spot On again.' : e.message,
-      })),
+      postJson('/api/dupe-check', body).catch(e => ({ error: plainError(e) })),
       (async () => {
         if (!qrzEnabled) return null;
         try {
@@ -3961,7 +4030,7 @@
       const link = document.getElementById('parkPopupLink');
       link.href = `https://pota.app/#/park/${encodeURIComponent(ref)}`;
       link.classList.remove('hidden');
-    } catch (e) { document.getElementById('parkPopupMsg').textContent = e.message; }
+    } catch (e) { document.getElementById('parkPopupMsg').textContent = plainError(e); }
   }
 
   // The QRZ and park popups close on a click anywhere else — except on another callsign or park,
@@ -4044,7 +4113,7 @@
             if (src) await postJson('/api/source/start', { source: src, callsign });
           }
         } catch (e) {
-          alert(`Could not ${action} ${name}: ${e.message}`);
+          alert(plainError(e, `Could not ${action} ${name}: `));
         }
         // Status broadcast from server will re-render; re-enable after short delay as fallback
         setTimeout(() => renderRbnControls(), 500);
@@ -4076,8 +4145,8 @@
         `<td>${esc(e.grid)}</td>` +
         `<td>${esc(e.region)}</td>` +
         `<td>${esc(e.country)}</td>` +
-        `<td style="text-align:right;color:#888">${e.lat !== '' ? Number(e.lat).toFixed(1) : ''}</td>` +
-        `<td style="text-align:right;color:#888">${e.lon !== '' ? Number(e.lon).toFixed(1) : ''}</td>`;
+        `<td style="text-align:right;color:#8F9BB0">${e.lat !== '' ? Number(e.lat).toFixed(1) : ''}</td>` +
+        `<td style="text-align:right;color:#8F9BB0">${e.lon !== '' ? Number(e.lon).toFixed(1) : ''}</td>`;
       frag.appendChild(tr);
     }
     document.getElementById('skimmerDbBody').replaceChildren(frag);
@@ -4395,7 +4464,7 @@
     const frag = document.createDocumentFragment();
     if (visible.length === 0) {
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td colspan="9" style="text-align:center;color:#555;padding:28px;font-style:italic;">
+      tr.innerHTML = `<td colspan="9" style="text-align:center;color:#BFC7D5;padding:28px;font-style:italic;">
         No Field Day spots for ${esc(currentFdBand)} yet. Spots with "FD" or "Field Day" in the comment appear here automatically.
       </td>`;
       frag.appendChild(tr);
@@ -4471,9 +4540,11 @@
     document.getElementById('fdSpotsPanel').style.display = isAll ? 'none' : '';
     document.getElementById('fdDivider').style.display    = isAll ? 'none' : '';
     document.getElementById('fdFilters').style.display    = isAll ? 'none' : '';
-    document.getElementById('fdHelpBar').textContent = isAll
+    // The light columns are headed V / D / C to fit: the legend comes first so the letters are never a puzzle
+    const legend = 'Lights: V = Voice, D = Digital, C = CW (hollow red = still wanted, green = worked). ';
+    document.getElementById('fdHelpBar').textContent = legend + (isAll
       ? 'Totals across all bands. A section / mode is green if it has been worked on any band. Switch to a specific band to toggle.'
-      : 'Click a section’s light to mark that mode worked on this band — it turns green and matching spots disappear. A spot is matched to a section written after the Field Day class (e.g. “FD 1A MN” matches MN). Click it again to unmark.';
+      : 'Click a section’s light to mark that mode worked on this band — it turns green and matching spots disappear. A spot is matched to a section written after the Field Day class (e.g. “FD 1A MN” matches MN). Click it again to unmark.');
     if (isAll) renderFdTotalsMatrix();
     else { renderFdSpotTable(); renderFdMatrix(); }
   }
@@ -4683,7 +4754,7 @@
       } else {
         emptyMsg = 'No special events have been loaded. Check that a Special Events source is ticked in Configure.';
       }
-      tr.innerHTML = `<td colspan="10" style="text-align:center;color:#555;padding:28px;font-style:italic">${emptyMsg}</td>`;
+      tr.innerHTML = `<td colspan="10" style="text-align:center;color:#BFC7D5;padding:28px;font-style:italic">${emptyMsg}</td>`;
       frag.appendChild(tr);
     } else {
       visible.forEach(({ ev, status }, eidx) => {
@@ -4715,7 +4786,7 @@
         const qslStr  = [ev.qslInfo, ev.certificateInfo].filter(Boolean).join(' + ') || '';
         const site = safeUrl(ev.website);
         const webLink = site
-          ? `<a href="${esc(site)}" target="_blank" rel="noopener" style="color:#7eb8f7;font-size:10px" title="${esc(site)}">link</a>`
+          ? `<a href="${esc(site)}" target="_blank" rel="noopener" style="color:#7eb8f7;font-size:11px" title="${esc(site)}">link</a>`
           : '';
         tr.innerHTML = `
           <td>${statusHtml}</td>
@@ -4724,8 +4795,8 @@
           <td class="call${qc}" data-qrz="${esc(ev.callSign)}">${esc(ev.callSign)}</td>
           <td>${esc(ev.title)}</td>
           <td class="source">${esc(ev.locationText || [ev.city, ev.state].filter(Boolean).join(', '))}</td>
-          <td style="font-size:10px">${esc(freqStr)}</td>
-          <td style="font-size:10px">${esc(qslStr)}</td>
+          <td>${esc(freqStr)}</td>
+          <td>${esc(qslStr)}</td>
           <td>${webLink}</td>
           <td class="source">${srcHtml}</td>`;
         frag.appendChild(tr);
@@ -4773,10 +4844,11 @@
   }
 
   function handleSeRefresh(data) {
+    // Every message is the server's whole state, so an empty one (a restarted server) empties the tab
     specialEvents = data.events || [];
-    seLastRefresh = data.lastRefresh || seLastRefresh;
-    seHealth      = data.health || seHealth;
-    seHeard       = data.heard  || seHeard;
+    seLastRefresh = data.lastRefresh || 0;
+    seHealth      = data.health || [];
+    seHeard       = data.heard  || [];
     settleSeLoading();
     updateSeCallsignSet();
     updateSeLastRefreshLabel();
@@ -4813,8 +4885,8 @@
         <td>${esc(h.mode === 'Unknown' ? '' : h.mode)}</td>
         <td class="source">${esc(h.spotter)}</td>
         <td>${h.count}</td>
-        <td style="font-size:10px">${esc((h.bands || []).join(', '))}</td>
-        <td style="font-size:10px">${esc(h.comment || '')}</td>`;
+        <td>${esc((h.bands || []).join(', '))}</td>
+        <td>${esc(h.comment || '')}</td>`;
       frag.appendChild(tr);
     }
     const tbody = document.getElementById('seHeardBody');
@@ -4845,13 +4917,13 @@
         : esc(reasons ? `Rejected: ${reasons}` : '');
       tr.innerHTML =
         `<td>${esc(h.source)}</td>
-         <td style="font-size:10px">${h.lastRefresh ? esc(ageFromMs(h.lastRefresh)) + ' ago' : 'Never'}</td>
+         <td>${h.lastRefresh ? esc(ageFromMs(h.lastRefresh)) + ' ago' : 'Never'}</td>
          <td>${h.parsed || 0}</td>
          <td>${h.accepted || 0}</td>
          <td>${h.rejected || 0}</td>
          <td>${h.merged || 0}</td>
          <td class="${statusCls}">${esc(h.status || 'UNKNOWN')}</td>
-         <td style="font-size:10px;white-space:normal">${details}</td>`;
+         <td style="white-space:normal">${details}</td>`;
       frag.appendChild(tr);
     }
     const tbody = document.getElementById('seHealthBody');
@@ -4876,7 +4948,7 @@
       `<div class="sep-header">
          <div>
            <div class="sep-call">${esc(ev.callSign)}${ev.callSigns && ev.callSigns.length > 1 ? ' / ' + esc(ev.callSigns.slice(1).join(', ')) : ''}</div>
-           <span class="${statusCls}" style="font-size:10px">${statusLabel}</span>
+           <span class="${statusCls}" style="font-size:11px">${statusLabel}</span>
          </div>
          <span class="sep-close" id="btnSePopupClose">&#x2715;</span>
        </div>
@@ -5002,7 +5074,7 @@
     const btns = [];
     btns.push(`<button class="net-action-btn" data-action="search" data-netid="${esc(net.netId)}" data-khz="${esc(net.frequencyKhz || '')}" data-freq="${esc(net.frequency || '')}" data-name="${esc(net.name || '')}">Spots</button>`);
     if (net.frequencyKhz) {
-      btns.push(`<button class="net-action-btn" data-action="copyfreq" data-freq="${esc(net.frequency)}">Copy Freq</button>`);
+      btns.push(`<button class="net-action-btn" data-action="copyfreq" data-freq="${esc(netFreqDisplay(net))}">Copy Freq</button>`);
     }
     const opener = leadingCallsign(net.openedBy);
     if (opener) {
@@ -5107,25 +5179,25 @@
     const activeCount = renderNetsSection('netsActiveBody_tbody', active, net =>
       `<td>${netStatusHtml(net)}</td>
        <td><span class="nets-name-link" data-netid="${esc(net.netId)}">${esc(net.name)}</span> ${netFavStar(net)}</td>
-       <td><b>${esc(net.frequency)}</b></td>
+       <td><b>${esc(netFreqDisplay(net))}</b></td>
        <td class="${bandClass(net.band)}">${esc(net.band)}</td>
        <td>${net.mode ? modePill(net.mode) : ''}</td>
-       <td style="font-size:10px">${esc(net.startUtc || '')}</td>
+       <td>${esc(net.startUtc || '')}</td>
        <td>${esc(net.elapsed || '')}</td>
        <td>${net.subscribers !== null && net.subscribers !== undefined ? net.subscribers : ''}</td>
-       <td style="font-size:10px">${esc(net.location || '')}</td>
+       <td>${esc(net.location || '—')}</td>
        <td>${netActionButtons(net)}</td>`);
     cnt('netsActiveCount', activeCount);
 
     const upCount = renderNetsSection('netsUpcomingBody_tbody', upcoming, net =>
       `<td>${netStatusHtml(net)}</td>
        <td><span class="nets-name-link" data-netid="${esc(net.netId)}">${esc(net.name)}</span> ${netFavStar(net)}</td>
-       <td style="font-size:10px">${esc(net.startUtc || '')}</td>
-       <td><b>${esc(net.frequency)}</b></td>
+       <td>${esc(net.startUtc || '')}</td>
+       <td><b>${esc(netFreqDisplay(net))}</b></td>
        <td class="${bandClass(net.band)}">${esc(net.band)}</td>
        <td>${net.mode ? modePill(net.mode) : ''}</td>
-       <td style="font-size:10px">${esc(net.location || '')}</td>
-       <td style="font-size:10px">${esc((net.sources || []).join(', '))}</td>
+       <td>${esc(net.location || '—')}</td>
+       <td>${esc((net.sources || []).join(', '))}</td>
        <td>${netActionButtons(net)}</td>`);
     cnt('netsUpcomingCount', upCount);
 
@@ -5142,11 +5214,11 @@
         tr.innerHTML =
           `<td><span class="net-fav-star active" data-favdel="${i}" title="Remove favorite">&#9733;</span></td>
            <td>${esc(f.name)}</td>
-           <td style="font-size:10px">${esc(f.schedule || '')}</td>
+           <td>${esc(f.schedule || '')}</td>
            <td><b>${esc(f.frequency || '')}</b></td>
            <td>${esc(f.band || '')}</td>
            <td>${esc(f.mode || '')}</td>
-           <td style="font-size:10px">${esc(f.notes || '')}</td>
+           <td>${esc(f.notes || '')}</td>
            <td><button class="net-action-btn" data-action="search" data-khz="${esc(netFreqKhz(f.frequency) || '')}" data-freq="${esc(f.frequency || '')}" data-name="${esc(f.name)}">Spots</button>
                <button class="net-action-btn" data-action="editfav" data-favi="${i}">Edit</button></td>`;
         ffrag.appendChild(tr);
@@ -5206,7 +5278,7 @@
                  : status === 'FAILED' ? ' — no list has loaded yet' : '';
       tr.innerHTML =
         `<td>${esc(NET_SOURCE_NAMES[srcKey] || srcKey)}</td>
-         <td style="font-size:10px">${age}</td>
+         <td>${age}</td>
          <td>${h.parsed || 0}</td>
          <td>${h.accepted || 0}</td>
          <td>${h.rejected || 0}</td>
@@ -5241,12 +5313,13 @@
          <div>
            <div class="ndp-name">${esc(net.name)}</div>
            ${netStatusHtml(net)}
-           ${(net.sources||[]).length > 1 ? `<span style="color:#5a7a8a;font-size:10px;margin-left:6px">${esc((net.sources||[]).join(', '))}</span>` : ''}
+           ${(net.sources||[]).length > 1 ? `<span style="color:#8F9BB0;font-size:11px;margin-left:6px">${esc((net.sources||[]).join(', '))}</span>` : ''}
          </div>
          <span class="ndp-close" id="btnNetPopupClose">&#x2715;</span>
        </div>
        ${netIsStale(net) ? `<div class="ndp-stale">${esc(NET_STALE_TIP)}.</div>` : ''}
        ${row('Frequency', `<b>${esc(netFreqDisplay(net))}</b>`)}
+       ${net.frequency && netFreqDisplay(net) !== String(net.frequency) ? row('Listed as', esc(net.frequency)) : ''}
        ${row('Band', esc(net.band))}
        ${row('Mode', esc(net.mode))}
        ${row('Started', esc(net.startUtc || ''))}
@@ -5260,7 +5333,7 @@
        ${net.description ? `<div class="ndp-desc">${esc(net.description)}</div>` : ''}
        <div class="ndp-actions">
          <button class="net-action-btn" data-action="search" data-netid="${esc(net.netId)}" data-khz="${esc(net.frequencyKhz || '')}" data-freq="${esc(net.frequency || '')}" data-name="${esc(net.name)}">Search Spots</button>
-         ${net.frequencyKhz ? `<button class="net-action-btn" data-action="copyfreq" data-freq="${esc(net.frequency)}">Copy Freq</button>` : ''}
+         ${net.frequencyKhz ? `<button class="net-action-btn" data-action="copyfreq" data-freq="${esc(netFreqDisplay(net))}">Copy Freq</button>` : ''}
          <button class="net-action-btn" data-action="favtoggle" data-netid="${esc(net.netId)}">${favLabel}</button>
          ${safeUrl(net.sourceUrl) ? `<a class="net-action-btn" href="${esc(safeUrl(net.sourceUrl))}" target="_blank" rel="noopener">Open Website</a>` : ''}
        </div>`;
@@ -5351,13 +5424,14 @@
     try {
       await postJson('/api/nets/favorites', { favorites: favs });   // the server then broadcasts nets_refresh
     } catch (e) {
-      alert('Favorites were not saved: ' + e.message);
+      alert(plainError(e, 'Favorites were not saved: '));
     }
   }
 
   // Add / Edit favorite net: one small form. Nothing is saved until Save, and only when it is valid;
   // Cancel, Escape or a click outside the form change nothing. Field limits match the server (200).
   const NET_FAV_FIELDS = { name: 'nffName', frequency: 'nffFreq', band: 'nffBand', mode: 'nffMode', schedule: 'nffSchedule', notes: 'nffNotes' };
+  const NET_FAV_FIELD_MAX = 200;   // NET_FAVORITE_FIELD_MAX in server.js; also the boxes' maxlength
   let netFavEditIndex = null;     // null = adding a new favorite
   function openAddFavoriteDialog(prefill = {}, editIndex = null) {
     netFavEditIndex = editIndex;
@@ -5379,6 +5453,12 @@
     for (const [field, id] of Object.entries(NET_FAV_FIELDS)) fav[field] = document.getElementById(id).value.trim();
     const msg = document.getElementById('nffMsg');
     if (!fav.name) { msg.textContent = "Please type the net's name."; document.getElementById('nffName').focus(); return; }
+    // The boxes stop typing at NET_FAV_FIELD_MAX; text put there any other way is refused, never cut short silently
+    const tooLong = Object.entries(NET_FAV_FIELDS).find(([field]) => fav[field].length > NET_FAV_FIELD_MAX);
+    if (tooLong) {
+      msg.textContent = `That is too long — keep each box to ${NET_FAV_FIELD_MAX} characters or fewer.`;
+      document.getElementById(tooLong[1]).focus(); return;
+    }
     const khz = netFreqKhz(fav.frequency);
     if (fav.frequency && !khz) {
       msg.textContent = 'The frequency should be a number, for example 3.970 MHz or 7204 kHz.';
@@ -5394,7 +5474,7 @@
       await postJson('/api/nets/favorites', { favorites: favs });   // the server then broadcasts nets_refresh
       closeNetFavForm();
     } catch (e) {
-      msg.textContent = `Not saved: ${e instanceof TypeError ? "Spot On's server is not answering." : e.message}`;
+      msg.textContent = plainError(e, 'Not saved: ');
     } finally { btn.disabled = false; }
   }
   document.getElementById('netFavFormBox').addEventListener('submit', e => { e.preventDefault(); saveNetFavForm(); });
@@ -5519,7 +5599,7 @@
       return true;
     } catch (e) {
       finishManualRefresh(key);
-      const text = e instanceof TypeError ? "Spot On's server is not answering." : e.message;
+      const text = plainError(e);
       note.textContent = text;
       setTimeout(() => { if (note.textContent === text) note.textContent = ''; }, REFRESH_NOTE_MS);
       return false;
@@ -5555,19 +5635,20 @@
     return `${CONTEST_DAY_NAMES[d.getUTCDay()]} ${CONTEST_MONTH_NAMES[d.getUTCMonth()]} ${d.getUTCDate()} ${hhmm}Z`;
   }
 
-  // A span of time in plain words: "45 min", "3 h 20 min", "2 d 4 h"
+  // A span of time in plain words: "45 minutes", "3 hours 20 minutes", "1 day 5 hours"
+  const countWord = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   function contestSpanText(ms) {
     const mins = Math.max(0, Math.round(ms / 60000));
-    if (mins < 60) return `${mins} min`;
-    const hours = Math.floor(mins / 60);
-    if (hours < 24) return mins % 60 ? `${hours} h ${mins % 60} min` : `${hours} h`;
-    return hours % 24 ? `${Math.floor(hours / 24)} d ${hours % 24} h` : `${Math.floor(hours / 24)} d`;
+    if (mins < 60) return countWord(mins, 'minute');
+    const hours = Math.floor(mins / 60), days = Math.floor(hours / 24);
+    if (hours < 24) return countWord(hours, 'hour') + (mins % 60 ? ' ' + countWord(mins % 60, 'minute') : '');
+    return countWord(days, 'day') + (hours % 24 ? ' ' + countWord(hours % 24, 'hour') : '');
   }
 
   function contestRowHtml(c, now) {
-    const status = now < c.start ? `<span class="contest-status contest-status-soon">STARTS IN ${esc(contestSpanText(c.start - now)).toUpperCase()}</span>`
-                 : now <= c.end  ? `<span class="contest-status contest-status-on">ON NOW — ${esc(contestSpanText(c.end - now)).toUpperCase()} LEFT</span>`
-                 :                 '<span class="contest-status contest-status-ended">ENDED</span>';
+    const status = now < c.start ? `<span class="contest-status contest-status-soon">Starts in ${esc(contestSpanText(c.start - now))}</span>`
+                 : now <= c.end  ? `<span class="contest-status contest-status-on">On now — ${esc(contestSpanText(c.end - now))} left</span>`
+                 :                 '<span class="contest-status contest-status-ended">Ended</span>';
     const local = ms => `Your local time: ${new Date(ms).toLocaleString()}`;
     const url = safeUrl(c.url);
     const linkTitle = `Opens this contest's page on ${contestData.siteName}: rules summary and the sponsor's full rules link`;
@@ -5954,7 +6035,7 @@
     const sources = loadSources();
     const list    = document.getElementById('sourceList');
     list.innerHTML = '';
-    if (!sources.length) { list.innerHTML = '<div style="color:#555;font-size:11px;padding:6px 0">No sources configured.</div>'; return; }
+    if (!sources.length) { list.innerHTML = '<div style="color:#BFC7D5;font-size:11px;padding:6px 0">No sources configured.</div>'; return; }
     sources.forEach((src, i) => {
       const meta = SOURCE_TYPE_META[src.type] || { label: src.type, badgeCls: '' };
       const addr = meta.hasHost ? `${src.host}:${src.port}` : (src.url || '');
@@ -5998,6 +6079,19 @@
     const meta = SOURCE_TYPE_META[type] || {};
     document.getElementById('telnetFields').style.display = meta.hasHost  ? 'block' : 'none';
     document.getElementById('httpFields').style.display   = meta.hasUrl   ? 'block' : 'none';
+  }
+  // Poll interval a new source of this type starts with: the one the built-in source of the same
+  // type uses (Special Events every 6 hours, spot feeds every 60 seconds)
+  function defaultPollSecondsFor(type) {
+    const builtIn = DEFAULT_SOURCES.find(s => s.type === type && s.pollSeconds);
+    return builtIn ? builtIn.pollSeconds : 60;
+  }
+  // Choosing a type while adding a source: an interval still at some type's default follows the new type
+  function onSourceTypeChange(type) {
+    toggleSourceTypeFields(type);
+    const box = document.getElementById('srcPollSeconds');
+    const defaults = new Set(Object.keys(SOURCE_TYPE_META).map(t => String(defaultPollSecondsFor(t))));
+    if (editingSourceIdx === null && (box.value.trim() === '' || defaults.has(box.value.trim()))) box.value = defaultPollSecondsFor(type);
   }
 
   function openSourceEditPanel(index, src) {
@@ -6045,7 +6139,7 @@
     } else {
       const url     = document.getElementById('srcUrl').value.trim();
       const pollTxt = document.getElementById('srcPollSeconds').value.trim();
-      const pollSeconds = pollTxt === '' ? 60 : Number(pollTxt);
+      const pollSeconds = pollTxt === '' ? defaultPollSecondsFor(type) : Number(pollTxt);
       if (!url) return sourceFormProblem('srcUrl', 'Type the web address, starting with http:// or https://.');
       if (url.length > SOURCE_URL_MAX_LENGTH) return sourceFormProblem('srcUrl', `That web address is too long (more than ${SOURCE_URL_MAX_LENGTH} characters).`);
       let urlOk = /^https?:\/\/\S+$/i.test(url);
@@ -6087,7 +6181,6 @@
   // Escape and a click outside the dialog close it without saving (source-list changes are undone too).
 
   const WELCOME_TEXT     = 'Welcome to Spot On. Type your callsign, then press Save and Close and press Connect.';
-  const SERVER_DOWN_TEXT = "Spot On's server is not running. Close this tab and start Spot On again.";
   let cfgSourcesSnapshot = null;   // { list, ver } as stored when Configure opened
   let cfgQrzConfigured   = false;  // a QRZ login is stored on the server
   let cfgDupeDefaultPath = '';     // defaultMdbPath from GET /api/dupe-config ('' = server does not report one)
@@ -6099,7 +6192,7 @@
     el.textContent = text || ''; el.style.color = color || '#BFC7D5';
   }
   function clearCfgMsgs() {
-    ['cfgCallsignMsg', 'cfgHomeCallMsg', 'cfgTimezoneMsg', 'cfgSaveMsg'].forEach(id => setCfgMsg(id, ''));
+    ['cfgCallsignMsg', 'cfgHomeCallMsg', 'cfgTimezoneMsg', 'cfgRbnFavMsg', 'cfgSaveMsg'].forEach(id => setCfgMsg(id, ''));
     setHomeGridMsg(HOME_GRID_HINT);
   }
 
@@ -6154,19 +6247,19 @@
     document.getElementById('cfgQrzUsername').value = '';
     document.getElementById('cfgQrzPassword').value = '';
     document.getElementById('qrzMsg').textContent   = '';
-    document.getElementById('qrzMsg').style.color   = '#888';
+    document.getElementById('qrzMsg').style.color   = '#8F9BB0';
     setCfgMsg('qrzEnableHint', '');
-    fetch('/api/qrz/status').then(r => r.json()).then(({ enabled, configured }) => {
+    getJson('/api/qrz/status').then(({ enabled, configured }) => {
       cfgQrzConfigured = configured === true;
       document.getElementById('cfgQrzEnabled').checked = enabled === true;
       document.getElementById('qrzMsg').textContent = cfgQrzConfigured
         ? 'Credentials stored. Leave password blank to keep current.' : 'No credentials stored yet.';
       updateQrzHint();
     }).catch(e => {
-      document.getElementById('qrzMsg').textContent = 'Could not read QRZ settings from the server: ' + e.message;
+      document.getElementById('qrzMsg').textContent = plainError(e, 'Could not read the QRZ settings: ');
       document.getElementById('qrzMsg').style.color = '#ff6666';
     });
-    fetch('/api/dupe-config').then(r => r.json()).then(d => {
+    getJson('/api/dupe-config').then(d => {
       cfgDupeDefaultPath = typeof d.defaultMdbPath === 'string' ? d.defaultMdbPath.trim() : '';
       document.getElementById('cfgDupeEnabled').checked = d.enabled === true;
       document.getElementById('cfgDupePath').value = typeof d.mdbPath === 'string' ? d.mdbPath : '';
@@ -6182,7 +6275,7 @@
       document.getElementById('dupeMsg').textContent = warning;
       document.getElementById('dupeMsg').style.color = '#ffb74d';
     }).catch(e => {
-      document.getElementById('dupeMsg').textContent = 'Could not read dupe-check settings from the server: ' + e.message;
+      document.getElementById('dupeMsg').textContent = plainError(e, 'Could not read the dupe-check settings: ');
       document.getElementById('dupeMsg').style.color = '#ff6666';
     });
     renderSourceList(); closeSourceEditPanel();
@@ -6203,24 +6296,36 @@
     };
     const callRule = 'Use letters and digits only, e.g. W1AW (W1AW/P is fine too).';
     const cs = document.getElementById('cfgCallsign').value.trim().toUpperCase();
-    if (cs && !CALLSIGN_RE.test(cs)) return refuse('cfgCallsignMsg', 'cfgCallsign', `"${cs}" does not look like a callsign. ${callRule}`);
+    // Without a callsign nothing can connect (clusters log in with it): ask for it instead of closing
+    if (!cs) return refuse('cfgCallsignMsg', 'cfgCallsign', `Spot On needs your callsign to connect. Type it here, e.g. W1AW — or press Cancel to close without saving.`);
+    if (!CALLSIGN_RE.test(cs)) return refuse('cfgCallsignMsg', 'cfgCallsign', `"${clipText(cs)}" does not look like a callsign. ${callRule}`);
     const homeCall = document.getElementById('cfgHomeCall').value.trim().toUpperCase();
-    if (homeCall && !CALLSIGN_RE.test(homeCall)) return refuse('cfgHomeCallMsg', 'cfgHomeCall', `"${homeCall}" does not look like a callsign. ${callRule}`);
+    if (homeCall && !CALLSIGN_RE.test(homeCall)) return refuse('cfgHomeCallMsg', 'cfgHomeCall', `"${clipText(homeCall)}" does not look like a callsign. ${callRule}`);
     const homeGrid = document.getElementById('cfgHomeGrid').value.trim().toUpperCase();
     if (homeGrid && !GRID_RE.test(homeGrid)) {
-      return refuse('homeGridMsg', 'cfgHomeGrid', `"${homeGrid}" is not a grid square. Use 4 or 6 characters such as FN20 or FN20VR, or leave it blank.`);
+      return refuse('homeGridMsg', 'cfgHomeGrid', `"${clipText(homeGrid)}" is not a grid square. Use 4 or 6 characters such as FN20 or FN20VR, or leave it blank.`);
     }
     const tzTyped = document.getElementById('cfgTimezone').value.trim();
     const tz = tzTyped || DEFAULT_TIMEZONE;
     if (!isValidTimeZone(tz)) {
-      return refuse('cfgTimezoneMsg', 'cfgTimezone', `"${tzTyped}" is not a time zone name. Start typing a city and pick from the list, e.g. America/Chicago — or leave it empty for this PC's zone.`);
+      return refuse('cfgTimezoneMsg', 'cfgTimezone', `"${clipText(tzTyped)}" is not a time zone name. Start typing a city and pick from the list, e.g. America/Chicago — or leave it empty for this PC's zone.`);
+    }
+    // RBN favorites: skimmer callsigns only. Anything else is named (cut short) and nothing is saved.
+    const favs = document.getElementById('cfgRbnFavorites').value.split(/[\s,]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
+    const badFavs = favs.filter(s => !RBN_FAVORITE_RE.test(s));
+    if (badFavs.length) {
+      const shown = badFavs.slice(0, 3).map(s => `"${clipText(s, 20)}"`).join(', ') + (badFavs.length > 3 ? ` and ${badFavs.length - 3} more` : '');
+      return refuse('cfgRbnFavMsg', 'cfgRbnFavorites', `Not a skimmer callsign: ${shown}. Use callsigns such as W3LPL or KM3T-2, one per line — remove or correct the ones named here.`);
+    }
+    const uniqueFavs = [...new Set(favs)];
+    if (uniqueFavs.length > RBN_FAVORITES_MAX) {
+      return refuse('cfgRbnFavMsg', 'cfgRbnFavorites', `That is ${uniqueFavs.length} skimmers — keep the list to ${RBN_FAVORITES_MAX} or fewer.`);
     }
 
     // Everything is valid: save it all
     saveCallsign(cs);
     saveHomeStation(homeCall, homeGrid);
-    const favsRaw = document.getElementById('cfgRbnFavorites').value;
-    saveRbnFavorites(favsRaw.split(/[\n,]+/).map(s => s.trim().toUpperCase()).filter(Boolean));
+    saveRbnFavorites(uniqueFavs);
     saveClockSettings(tzTyped, document.getElementById('cfgClockFormat').value);   // empty = follow the PC's zone
     updateClocks();
     renderRbnTable();
@@ -6255,12 +6360,12 @@
     try {
       await postJson('/api/connect', { callsign, sources });
     } catch (e) {
-      alert(e instanceof TypeError ? SERVER_DOWN_TEXT : 'Spot On could not connect: ' + e.message);
+      alert(plainError(e, 'Spot On could not connect: '));
     }
   }
   async function doDisconnect() {
-    try { await fetch('/api/disconnect', { method: 'POST' }); }
-    catch (e) { alert('Disconnect error: ' + e.message); }
+    try { await postJson('/api/disconnect'); }
+    catch (e) { alert(plainError(e, 'Spot On could not disconnect: ')); }
   }
 
   // --- Event wiring ---
@@ -6282,7 +6387,7 @@
   document.getElementById('btnAddSource').addEventListener('click', () => openSourceEditPanel(null, null));
   document.getElementById('btnSourceSave').addEventListener('click', saveSourceEdit);
   document.getElementById('btnSourceCancel').addEventListener('click', closeSourceEditPanel);
-  document.getElementById('srcType').addEventListener('change', e => toggleSourceTypeFields(e.target.value));
+  document.getElementById('srcType').addEventListener('change', e => onSourceTypeChange(e.target.value));
 
   // Live Spots filters
   document.getElementById('btnClear').addEventListener('click', () => {
@@ -6326,7 +6431,7 @@
     btn.disabled = true;
     btn.textContent = 'Refreshing…';
     try { await postJson('/api/rbn/refresh-skimmers'); }
-    catch (e) { btn.textContent = 'Refresh failed'; btn.title = e.message; }
+    catch (e) { btn.textContent = 'Refresh failed'; btn.title = plainError(e); }
     setTimeout(() => { btn.disabled = false; btn.textContent = 'Refresh Skimmers'; }, 3000);
   });
   document.getElementById('rbnBtnSkimmerDb').addEventListener('click', () => {
@@ -6483,12 +6588,12 @@
       if (d.enabled && !cfgQrzConfigured) say('Saved, but lookups cannot work until a QRZ username and password are stored.', '#ffb74d');
       else say(d.enabled ? 'QRZ login saved. Lookups are on.' : 'QRZ settings saved. Lookups are off.', '#80d880');
     } catch (e) {
-      say(e instanceof TypeError ? SERVER_DOWN_TEXT : 'Not saved: ' + e.message, '#ff6666');
+      say(plainError(e, 'Not saved: '), '#ff6666');
     }
   });
   document.getElementById('btnQrzTest').addEventListener('click', async () => {
     const msgEl = document.getElementById('qrzMsg');
-    msgEl.textContent = 'Testing login…'; msgEl.style.color = '#888';
+    msgEl.textContent = 'Testing login…'; msgEl.style.color = '#8F9BB0';
     try {
       // Test what is typed (blank fields mean "the saved value"), so a login can be checked before saving
       const r = await fetch('/api/qrz/test', {
@@ -6505,7 +6610,7 @@
       }
       else if (r.status === 429) { msgEl.textContent = d.error || 'Tested a moment ago — please wait a few seconds and try again.'; msgEl.style.color = '#ffb74d'; }
       else { msgEl.textContent = 'Login failed: ' + (d.error || 'Unknown error'); msgEl.style.color = '#ff6666'; }
-    } catch (e) { msgEl.textContent = 'Error: ' + e.message; msgEl.style.color = '#ff6666'; }
+    } catch (e) { msgEl.textContent = plainError(e, 'The login could not be tested: '); msgEl.style.color = '#ff6666'; }
   });
 
   // Inline clear (✕) buttons
@@ -6570,7 +6675,7 @@
       renderTable(); renderPotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable();
     } catch (e) {
       this.checked = !enabled; // the server did not save it: put the switch back and say why
-      alert('Dupe check setting was not saved: ' + e.message);
+      alert(plainError(e, 'Dupe check setting was not saved: '));
     }
   });
 
@@ -6640,7 +6745,7 @@
       setDupeConfigWindowLabel({ windowType, customValue, customUnit, windowText: d.windowText });
       say('Dupe settings saved.', '#80d880');
     } catch (e) {
-      say(e instanceof TypeError ? SERVER_DOWN_TEXT : 'Not saved: ' + e.message, '#ff6666');
+      say(plainError(e, 'Not saved: '), '#ff6666');
     }
   });
 
@@ -6739,15 +6844,19 @@
     [/^mode$/i, 0.8, 72],                     // a "Digital" / "Voice" pill
     [/^(start|end)$/i, 1.7, 120],             // "Dec 20, 2026" plus a date-quality mark
     [/^(dx call|callsign|activator|heard call|station|spotter|skimmer|source|spot time|last refresh|last heard)$/i, 1.7],
-    [/^status$/i, 1.1, 100],                  // "DATE UNKNOWN", "ACTIVE?" pills
+    [/^status$/i, 1.1, 124],                  // "DATE UNKNOWN", "ACTIVE?" pills
     [/^(time|freq|park)$/i, 1.1, 90],         // "14074.0", "US-10234" in a monospace font, "3.940 MHz"
     [/^website$/i, 1.1, 76],
     [/^(elapsed|type)$/i, 1.1],
   ];
+  // A header may carry its own minimum (data-col-min, px) where that table's values are wider than
+  // the same column elsewhere: Search's Age holds "DATE UNKNOWN" for special events, and a Special
+  // Events Source holds "ARRL Special Events +2".
   function colRule(th) {
     const label = th.textContent.replace(/[^\w /]/g, '').trim();
-    for (const [re, w, min] of COL_WEIGHTS) if (re.test(label)) return { weight: w, min: min || COL_MIN_PX };
-    return { weight: 0.8, min: COL_MIN_PX };   // Age, Band, Mode, counts, ★
+    const own = Number(th.dataset.colMin) || 0;
+    for (const [re, w, min] of COL_WEIGHTS) if (re.test(label)) return { weight: w, min: Math.max(own, min || COL_MIN_PX) };
+    return { weight: 0.8, min: Math.max(own, COL_MIN_PX) };   // Age, Band, Mode, counts, ★
   }
   const visibleThs = table => [...table.querySelectorAll('thead th')].filter(th => getComputedStyle(th).display !== 'none');
 
