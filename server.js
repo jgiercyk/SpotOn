@@ -171,6 +171,10 @@ let rbnSeq  = 0;
 const specialEventsBySource = new Map(); // srcName -> normalized event[]
 let specialEvents = [];
 let specialEventsLastRefresh = 0;
+const seSourceHealth = new Map();        // srcName -> health record (see seHealthFor)
+const seCallIndex    = new Map();        // CALLSIGN -> merged event[] (fast live-spot lookup)
+const seHeard        = new Map();        // CALLSIGN -> heard record (Heard Today section)
+let seHeardTimer     = null;
 
 // Propagation data cache (HamQSL solar XML)
 let propData = null;
@@ -180,7 +184,9 @@ const PROP_POLL_MS = 15 * 60 * 1000; // 15 minutes
 const MONTH_ABBR = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const MONTH_IDX   = {Jan:0,Feb:1,Mar:2,Apr:3,May:4,Jun:5,Jul:6,Aug:7,Sep:8,Oct:9,Nov:10,Dec:11};
 
-// Convert DD/MM date (425DX format) to "Mon D" string (client-compatible)
+const DAY_MS = 86400000;
+
+// Convert DD/MM date (425DX format) to "Mon D" display string
 function dmToMonDay(ddmm) {
   const m = /^(\d{1,2})\/(\d{1,2})$/.exec((ddmm || '').trim());
   if (!m) return '';
@@ -190,68 +196,236 @@ function dmToMonDay(ddmm) {
   return `${MONTH_ABBR[mo]} ${day}`;
 }
 
-// Convert "Mon D" display date to an ISO date string for sorting.
-// Bumps to next year if the date is more than 6 months in the past.
-function isoFromDisplayDate(str) {
-  const m = /([A-Za-z]{3})\s+(\d+)/i.exec(String(str || '').trim());
+// "Mon D" display string -> { mo, day } or null
+function parseMonDay(str) {
+  const m = /([A-Za-z]{3})\s+(\d{1,2})/.exec(String(str || '').trim());
   if (!m) return null;
   const mo = MONTH_IDX[m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase()];
   if (mo === undefined) return null;
-  const now  = new Date();
-  const year = now.getUTCFullYear();
-  const day  = parseInt(m[2], 10);
-  let d = new Date(Date.UTC(year, mo, day));
-  if (d < new Date(now.getTime() - 180 * 86400000)) d = new Date(Date.UTC(year + 1, mo, day));
-  return d.toISOString().slice(0, 10);
+  return { mo, day: parseInt(m[2], 10) };
 }
 
-// Compute date quality metadata for a normalized event record
-function computeDateFields(startDate, endDate) {
-  const hasStart = !!isoFromDisplayDate(startDate);
-  const hasEnd   = !!isoFromDisplayDate(endDate);
-  let dateQuality, dateWarning, sortStartUtc;
-  if (hasStart && hasEnd) {
-    dateQuality  = 'Exact';
-    dateWarning  = '';
-    sortStartUtc = isoFromDisplayDate(startDate);
-  } else if (!hasStart && hasEnd) {
-    dateQuality  = 'Partial';
-    dateWarning  = 'Start date not listed';
-    sortStartUtc = isoFromDisplayDate(endDate);
-  } else if (hasStart && !hasEnd) {
-    dateQuality  = 'Partial';
-    dateWarning  = 'End date not listed';
-    sortStartUtc = isoFromDisplayDate(startDate);
-  } else {
-    dateQuality  = 'Unknown';
-    dateWarning  = 'No dates listed';
-    sortStartUtc = '9999-12-31';
-  }
-  return { dateQuality, dateWarning, sortStartUtc };
+const isoOf = ms => new Date(ms).toISOString().slice(0, 10);
+
+// "YYYY-MM-DD" -> "Mon D" display string ('' if not a valid ISO date)
+function displayFromIso(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  if (!m) return '';
+  return `${MONTH_ABBR[parseInt(m[2], 10) - 1]} ${parseInt(m[3], 10)}`;
 }
 
-// Merge events from all sources, deduplicate by callSign+startDate key.
-// Source priority: Manual (1.00) → ARRL (0.95) → VA3RJ (0.90) → 425DX (0.85) → 1x1 (0.75)
-// Higher confidence wins; lower-confidence sources kept as supplemental only.
-function mergeAllSpecialEvents() {
-  const seen = new Map();
-  // Sort sources by descending confidence so highest-quality record wins
-  const ordered = [];
-  for (const [name, evs] of specialEventsBySource) {
-    const conf = evs.length ? (evs[0].confidence || 0) : 0;
-    ordered.push({ evs, conf });
-  }
-  ordered.sort((a, b) => b.conf - a.conf);
-  for (const { evs } of ordered) {
-    for (const ev of evs) {
-      const key = `${(ev.callSign || '').toUpperCase()}:${ev.startDate || ev.endDate || ''}`;
-      if (!seen.has(key)) seen.set(key, ev);
+// Sources that list only "Mon D" (no year) need the year inferred. Calendars list current and
+// upcoming events, so pick the earliest occurrence that did not end more than 30 days ago.
+function inferIsoRange(startDate, endDate, now = Date.now()) {
+  const sp = parseMonDay(startDate);
+  const ep = parseMonDay(endDate);
+  const y  = new Date(now).getUTCFullYear();
+  const cutoff = now - 30 * DAY_MS;
+  const at = (p, year) => Date.UTC(year, p.mo, p.day);
+  for (let year = y - 1; year <= y + 1; year++) {
+    if (sp && ep) {
+      const s = at(sp, year);
+      let   e = at(ep, year);
+      if (e < s) e = at(ep, year + 1);          // range crosses New Year
+      if (e >= cutoff) return { startIso: isoOf(s), endIso: isoOf(e) };
+    } else if (sp) {
+      if (at(sp, year) >= cutoff) return { startIso: isoOf(at(sp, year)), endIso: '' };
+    } else if (ep) {
+      if (at(ep, year) >= cutoff) return { startIso: '', endIso: isoOf(at(ep, year)) };
     }
   }
+  return { startIso: '', endIso: '' };
+}
+
+// Compute date metadata for a normalized event record.
+// Pass startIso/endIso when the source states the year; otherwise the year is inferred.
+function computeDateFields(startDate, endDate, startIso = '', endIso = '') {
+  if (!startIso && !endIso) ({ startIso, endIso } = inferIsoRange(startDate, endDate));
+  let dateQuality, dateWarning;
+  if (startIso && endIso)  { dateQuality = 'Exact';   dateWarning = ''; }
+  else if (endIso)         { dateQuality = 'Partial'; dateWarning = 'Start date not listed'; }
+  else if (startIso)       { dateQuality = 'Partial'; dateWarning = 'End date not listed'; }
+  else                     { dateQuality = 'Unknown'; dateWarning = 'No dates listed'; }
+  const sortStartUtc = startIso || endIso || '9999-12-31';
+  return { dateQuality, dateWarning, sortStartUtc, startIso, endIso };
+}
+
+// True when two events' date ranges overlap. An event with no usable dates matches any range
+// (same callsign with unknown dates is treated as the same event, never shown twice).
+function seRangesOverlap(a, b) {
+  const aS = a.startIso || a.endIso, aE = a.endIso || a.startIso;
+  const bS = b.startIso || b.endIso, bE = b.endIso || b.startIso;
+  if (!aS || !bS) return true;
+  return aS <= bE && bS <= aE;
+}
+
+// Fold a lower-priority duplicate into the winning record: winner keeps its own details,
+// gains the extra source, any fields it was missing, and the union of frequencies/bands.
+function foldSpecialEvent(winner, other) {
+  if (!winner.sources.includes(other.source)) winner.sources.push(other.source);
+  if (other.sourceUrl && !winner.sourceUrls.includes(other.sourceUrl)) winner.sourceUrls.push(other.sourceUrl);
+  for (const f of ['frequencies', 'bands', 'callSigns']) {
+    winner[f] = [...new Set([...(winner[f] || []), ...(other[f] || [])])];
+  }
+  for (const f of ['website', 'qslInfo', 'certificateInfo', 'entity', 'locationText', 'startTimeUtc', 'endTimeUtc']) {
+    if (!winner[f] && other[f]) winner[f] = other[f];
+  }
+  winner.confidence = Math.max(winner.confidence || 0, other.confidence || 0);
+  // Borrow dates the winner lacks, then recompute date quality
+  if ((!winner.startIso && other.startIso) || (!winner.endIso && other.endIso)) {
+    if (!winner.startIso && other.startIso) { winner.startIso = other.startIso; winner.startDate = other.startDate; }
+    if (!winner.endIso   && other.endIso)   { winner.endIso   = other.endIso;   winner.endDate   = other.endDate; }
+    Object.assign(winner, computeDateFields(winner.startDate, winner.endDate, winner.startIso, winner.endIso));
+  }
+  if (other.description && other.description !== winner.description) {
+    winner.supplemental.push({ source: other.source, text: other.description });
+  }
+}
+
+// Merge events from all sources. Two records are the same event when the callsign matches and
+// the date ranges overlap. Source priority: Manual (1.00) → ARRL (0.95) → VA3RJ (0.90) → 425DX (0.85).
+// The highest-confidence record wins; lower ones are folded in as supplemental info.
+function mergeAllSpecialEvents() {
+  const all = [];
+  for (const evs of specialEventsBySource.values()) all.push(...evs);
+  all.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));   // stable: ties keep source order
+
+  const byCall = new Map();   // CALLSIGN -> winning records
+  const merged = [];
+  const foldedCount = new Map();
+  for (const ev of all) {
+    const call = (ev.callSign || '').toUpperCase();
+    const kept = byCall.get(call) || [];
+    const winner = kept.find(k => seRangesOverlap(k, ev));
+    if (winner) {
+      foldSpecialEvent(winner, ev);
+      foldedCount.set(ev.source, (foldedCount.get(ev.source) || 0) + 1);
+      continue;
+    }
+    const rec = {
+      ...ev,
+      callSigns:    [...(ev.callSigns && ev.callSigns.length ? ev.callSigns : [ev.callSign])],
+      frequencies:  [...(ev.frequencies || [])],
+      bands:        [...(ev.bands || [])],
+      sources:      [ev.source],
+      sourceUrls:   ev.sourceUrl ? [ev.sourceUrl] : [],
+      supplemental: [],
+    };
+    kept.push(rec);
+    byCall.set(call, kept);
+    merged.push(rec);
+  }
+
+  for (const [name, h] of seSourceHealth) h.merged = foldedCount.get(name) || 0;
+
+  seCallIndex.clear();
+  for (const [call, recs] of byCall) if (call) seCallIndex.set(call, recs);
+
   // Sort by sortStartUtc ascending so clients receive a predictable order
-  return [...seen.values()].sort((a, b) =>
+  return merged.sort((a, b) =>
     (a.sortStartUtc || '9999-12-31').localeCompare(b.sortStartUtc || '9999-12-31')
   );
+}
+
+// --- Special Events: source health ---
+
+function seHealthFor(srcName, type) {
+  let h = seSourceHealth.get(srcName);
+  if (!h) {
+    h = { source: srcName, type, status: 'LOADING', lastAttempt: 0, lastRefresh: 0,
+          parsed: 0, accepted: 0, rejected: 0, rejectReasons: {}, merged: 0, error: '', durationMs: 0 };
+    seSourceHealth.set(srcName, h);
+  }
+  return h;
+}
+
+function seStatePayload() {
+  return { events: specialEvents, lastRefresh: specialEventsLastRefresh,
+           health: [...seSourceHealth.values()], heard: seHeardList() };
+}
+
+function broadcastSeState() {
+  broadcast({ type: 'special_events_refresh', data: seStatePayload() });
+}
+
+// --- Special Events: Heard Today (SE callsigns spotted live in the last 24 h) ---
+
+const SE_HEARD_WINDOW_MS = 24 * 60 * 60 * 1000;
+const SE_CALL_SUFFIX = /\/[A-Z0-9]{1,3}$/;   // K3Y/3, 9A44FF/P, GB5NCL/QRP
+
+// Find the special event a spotted callsign belongs to, if that event is on the air now
+// (±1 day margin, or dates unknown). Returns the merged event record or null.
+function findLiveSpecialEvent(call, now = Date.now()) {
+  const c = String(call || '').toUpperCase();
+  const recs = seCallIndex.get(c) || seCallIndex.get(c.replace(SE_CALL_SUFFIX, ''));
+  if (!recs) return null;
+  const lo = isoOf(now - DAY_MS), hi = isoOf(now + DAY_MS);
+  return recs.find(ev => {
+    const s = ev.startIso || ev.endIso, e = ev.endIso || ev.startIso;
+    if (!s) return true;
+    if (!ev.endIso)   return s <= hi;           // open-ended: started (or about to)
+    if (!ev.startIso) return e >= lo;
+    return s <= hi && e >= lo;
+  }) || null;
+}
+
+// "1234Z" spot time -> epoch ms (today UTC, or yesterday if that would be in the future)
+function spotTimeMs(timeStr, now = Date.now()) {
+  const m = /^(\d{2})(\d{2})/.exec(String(timeStr || ''));
+  if (!m) return now;
+  const d = new Date(now);
+  let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), parseInt(m[1], 10), parseInt(m[2], 10));
+  if (t > now + 10 * 60 * 1000) t -= DAY_MS;
+  return t;
+}
+
+function seHeardList() {
+  const cutoff = Date.now() - SE_HEARD_WINDOW_MS;
+  for (const [call, rec] of seHeard) if (rec.lastHeard < cutoff) seHeard.delete(call);
+  return [...seHeard.values()].sort((a, b) => b.lastHeard - a.lastHeard);
+}
+
+// Record a live spot of a special-event callsign. Never throws — a bad spot must not break ingest.
+function noteSeHeard(spot) {
+  try {
+    const ev = findLiveSpecialEvent(spot.call);
+    if (!ev) return false;
+    const heardAt = spot.heardAt || Date.now();
+    if (heardAt < Date.now() - SE_HEARD_WINDOW_MS) return false;
+    const key = ev.callSign.toUpperCase();
+    let rec = seHeard.get(key);
+    if (!rec) {
+      rec = { call: key, eventId: ev.eventId, title: ev.title, firstHeard: heardAt, lastHeard: 0,
+              count: 0, freq: '', band: '', mode: '', spotter: '', spotSource: '', comment: '', bands: [], modes: [] };
+      seHeard.set(key, rec);
+    }
+    rec.count++;
+    rec.firstHeard = Math.min(rec.firstHeard, heardAt);
+    if (spot.band && spot.band !== 'unknown' && !rec.bands.includes(spot.band)) rec.bands.push(spot.band);
+    if (spot.mode && spot.mode !== 'Unknown' && !rec.modes.includes(spot.mode)) rec.modes.push(spot.mode);
+    if (heardAt >= rec.lastHeard) {
+      Object.assign(rec, { lastHeard: heardAt, freq: String(spot.freq || ''), band: spot.band || '', mode: spot.mode || '',
+                           spotter: String(spot.spotter || '').replace(/-[#@]\d*$/, ''), spotSource: spot.source || '', comment: spot.comment || '',
+                           eventId: ev.eventId, title: ev.title });
+    }
+    // Throttle: spots arrive in bursts (cluster history, RBN)
+    if (!seHeardTimer) {
+      seHeardTimer = setTimeout(() => {
+        seHeardTimer = null;
+        broadcast({ type: 'se_heard', data: { heard: seHeardList() } });
+      }, 3000);
+    }
+    return true;
+  } catch (_) { return false; }
+}
+
+// Spots that arrived before the event list finished loading were not recognized as special
+// events at the time. After each merge, count any still-recent spots that now match.
+function rescanRecentSpotsForSe() {
+  for (const spot of recentSpots.values()) {
+    if (spot._seNoted) continue;
+    spot._seNoted = noteSeHeard({ ...spot, source: spot.sources[0], heardAt: spot._heardAt });
+  }
 }
 
 // Purge stale dedup entries every 5 minutes
@@ -308,10 +482,13 @@ function handleRawSpot(rawLine, sourceName) {
     sources:     [sourceName],
     rawLines:    [rawLine.trim()],
     _receivedAt: now,
+    _heardAt:    spotTimeMs(parsed.time, now),
   };
+  // Heard Today: one sighting per spot (the same spot relayed by a second source is not counted again)
+  spot._seNoted = noteSeHeard({ ...parsed, source: sourceName, heardAt: spot._heardAt });
   recentSpots.set(key, spot);
 
-  const { _receivedAt, ...publicSpot } = spot;
+  const { _receivedAt, _heardAt, _seNoted, ...publicSpot } = spot;
   broadcast({ type: 'spot', data: publicSpot });
   return 'new';
 }
@@ -354,7 +531,7 @@ function stopAllSources() {
     if (src.type === 'telnet') {
       if (src.loginTimer) { clearTimeout(src.loginTimer); src.loginTimer = null; }
       if (src.socket)     { src.socket.destroy(); src.socket = null; }
-    } else if (src.type === 'http' || src.type === 'pota-api' || src.type === 'sota-api' || src.type === 'special-events-html' || src.type === '425dx-se') {
+    } else if (src.type === 'http' || src.type === 'pota-api' || src.type === 'sota-api' || isSeSourceType(src.type)) {
       if (src.pollTimer)  { clearTimeout(src.pollTimer); src.pollTimer = null; }
     } else if (src.type === 'rbn-telnet') {
       if (src.loginTimer)      { clearTimeout(src.loginTimer); src.loginTimer = null; }
@@ -797,6 +974,8 @@ function onRbnData(srcName, chunk) {
     if (spot) {
       if (src.status === 'logging_in') setRbnLive(srcName);
       broadcast({ type: 'rbn_spot', data: spot });
+      noteSeHeard({ call: spot.heardCall, freq: spot.freq, band: spot.band, mode: spot.mode,
+                    spotter: spot.skimmerCall, source: srcName, comment: '' });
     }
     broadcast({ type: 'console', data: { line: trimmed, parsed: !!spot, source: srcName } });
   }
@@ -853,19 +1032,63 @@ function openRbnSource(config, callsign) {
   sourceStates.get(srcName).socket = sock;
 }
 
-// --- Special Events (ARRL HTML) ---
+// --- Special Events: shared parsing helpers ---
+
+// Language that marks a calendar entry as a special event rather than an ordinary DXpedition
+const SE_KEYWORDS = ['special event','special call','anniversary','celebrat','commemorat','award',' ses ',
+                     'certificate','centenary','birthday','jubilee','memorial','years of','[c]'];
+const ONE_BY_ONE_RE = /^[AKNW]\d[A-Z]$/i;
+
+function hasSeLanguage(text) {
+  const t = ` ${String(text || '').toLowerCase()} `;
+  return SE_KEYWORDS.some(kw => t.includes(kw));
+}
+
+function stripHtml(s) {
+  return s.replace(/<[^>]+>/g, ' ')
+          .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;|&#160;/g, ' ')
+          .replace(/\s+/g, ' ').trim();
+}
+
+const reject = (reasons, why) => { reasons[why] = (reasons[why] || 0) + 1; };
+
+// A callsign as printed in a calendar -> upper-case call, or '' when it is a placeholder
+// ("VU4x", "PI75xx") or not a callsign at all. Such entries can never match a live spot.
+function normalizeAnnouncedCall(raw) {
+  const t = String(raw || '').trim().replace(/\/(p|m|mm|qrp)$/, x => x.toUpperCase());
+  if (/[a-z]/.test(t)) return '';
+  return /^[A-Z0-9\/]{3,}$/.test(t) && /\d/.test(t) && /[A-Z]/.test(t) ? t : '';
+}
+
+// HF/VHF bands named in free text: "160-10m" ranges and single "20m" mentions
+const BAND_ORDER = ['160m','80m','60m','40m','30m','20m','17m','15m','12m','10m','6m','2m'];
+function bandsFromText(text) {
+  const found = new Set();
+  const t = String(text || '');
+  for (const m of t.matchAll(/\b(\d{1,3})\s*-\s*(\d{1,3})\s*m\b/gi)) {
+    const a = BAND_ORDER.indexOf(m[1] + 'm'), b = BAND_ORDER.indexOf(m[2] + 'm');
+    if (a >= 0 && b >= 0) BAND_ORDER.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(x => found.add(x));
+  }
+  for (const m of t.matchAll(/\b(\d{1,3})\s*m\b/gi)) {
+    if (BAND_ORDER.includes(m[1] + 'm')) found.add(m[1] + 'm');
+  }
+  return BAND_ORDER.filter(b => found.has(b));
+}
+
+// --- Special Events: ARRL (HTML) ---
 
 const ARRL_BASE_URL = 'https://www.arrl.org/special_events/search/page:PAGENUM/model:Event';
 
 function parseSingleSpecialEvent(liHtml, srcName) {
   try {
-    // Title from <h3>
+    // Title from <h3>; its <span> prefix carries the start date with the year: "06/06/2026 | "
     const h3m = /<h3>([\s\S]*?)<\/h3>/i.exec(liHtml);
     if (!h3m) return null;
     const titleClean = h3m[1]
       .replace(/<span>[^<]*<\/span>/gi, '')
       .replace(/<[^>]+>/g, '')
       .trim();
+    const spanM = /<span>\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i.exec(h3m[1]);
 
     // <p> body
     const pm = /<p>([\s\S]*?)<\/p>/i.exec(liHtml);
@@ -892,15 +1115,29 @@ function parseSingleSpecialEvent(liHtml, srcName) {
       callSign = bParts[2] ? bParts[2].trim().toUpperCase() : '';
     }
 
+    // Exact dates: year comes from the <h3> span; an end before the start crosses New Year
+    let startIso = '', endIso = '';
+    if (spanM) {
+      const year = parseInt(spanM[3], 10);
+      const sMs  = Date.UTC(year, parseInt(spanM[1], 10) - 1, parseInt(spanM[2], 10));
+      startIso = isoOf(sMs);
+      const ep = parseMonDay(endDate);
+      if (ep) {
+        let eMs = Date.UTC(year, ep.mo, ep.day);
+        if (eMs < sMs) eMs = Date.UTC(year + 1, ep.mo, ep.day);
+        endIso = isoOf(eMs);
+      }
+    }
+
     // Website from anchor
     const ancM = /<[Aa]\s[^>]*[Hh][Rr][Ee][Ff]="([^"]*)"[^>]*>([\s\S]*?)<\/[Aa]>/i.exec(pHtml);
     let website = '';
     if (ancM) {
       const href = ancM[1].trim();
-      if (!href.startsWith('mailto:') && href.length > 0) website = href;
+      if (!href.startsWith('mailto:') && /^https?:\/\/\S+\.\S+/i.test(href) && !/\s/.test(href)) website = href;
       if (!website) {
-        const vis = ancM[2].replace(/<[^>]+>/g, '').trim();
-        if (vis && !/^mailto:/i.test(vis) && /\.\w{2,4}/.test(vis)) website = vis;
+        const vis = ancM[2].replace(/<[^>]+>/g, '').trim().split(/\s+/)[0] || '';
+        if (vis && !/^mailto:/i.test(vis) && /\.\w{2,4}/.test(vis)) website = /^https?:/i.test(vis) ? vis : 'http://' + vis;
       }
     }
 
@@ -946,42 +1183,45 @@ function parseSingleSpecialEvent(liHtml, srcName) {
     const certificateInfo = /\bCertificate\b/i.test(bodyText) ? 'Certificate' : '';
 
     const rawText = liHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    const eventId = ([callSign, startDate, endDate].filter(Boolean).join('_') ||
+    const eventId = ([callSign, startIso || startDate, endDate].filter(Boolean).join('_') ||
                     `se_${Date.now()}_${Math.random().toString(36).slice(2)}`).replace(/\s+/g, '_');
 
-    const { dateQuality, dateWarning, sortStartUtc } = computeDateFields(startDate, endDate);
     return {
-      eventId, title: titleClean, callSign,
+      eventId, title: titleClean, callSign, callSigns: callSign ? [callSign] : [],
       startDate, endDate, startTimeUtc, endTimeUtc,
-      city, state, locationText,
+      city, state, locationText, entity: '',
       frequencies, bands,
       qslInfo, certificateInfo,
       website, description: bodyText,
-      source: srcName, rawText,
+      source: srcName, sourceUrl: 'https://www.arrl.org/special-event-stations', rawText,
       confidence: 0.95,
-      dateQuality, dateWarning, sortStartUtc,
+      ...computeDateFields(startDate, endDate, startIso, endIso),
       lastUpdated: Date.now(),
     };
   } catch (_) { return null; }
 }
 
+// Returns { events, parsed, rejectReasons } for one ARRL results page
 function parseArrlSpecialEventsPage(html, srcName) {
-  const events = [];
+  const out = { events: [], parsed: 0, rejectReasons: {} };
   // Use index-based extraction to avoid lazy regex stopping at first nested </div>
   const list2Idx = html.indexOf('class="list2"');
-  if (list2Idx < 0) return events;
+  if (list2Idx < 0) return out;
   const ulStart = html.indexOf('<ul>', list2Idx);
-  if (ulStart < 0) return events;
+  if (ulStart < 0) return out;
   const ulEnd = html.indexOf('</ul>', ulStart);
-  if (ulEnd < 0) return events;
+  if (ulEnd < 0) return out;
   const ulHtml = html.slice(ulStart + 4, ulEnd);
   const liRe = /<li>([\s\S]*?)<\/li>/gi;
   let m;
   while ((m = liRe.exec(ulHtml)) !== null) {
+    out.parsed++;
     const ev = parseSingleSpecialEvent(m[1], srcName);
-    if (ev && ev.callSign) events.push(ev);
+    if (!ev)               reject(out.rejectReasons, 'unreadable entry');
+    else if (!ev.callSign) reject(out.rejectReasons, 'no callsign');
+    else                   out.events.push(ev);
   }
-  return events;
+  return out;
 }
 
 function getArrlPageCount(html, maxPages) {
@@ -990,91 +1230,106 @@ function getArrlPageCount(html, maxPages) {
   return Math.min(Math.ceil(parseInt(totM[1], 10) / 8), maxPages);
 }
 
-async function pollSpecialEventsSource(srcName) {
-  const src = sourceStates.get(srcName);
-  if (!src || src.type !== 'special-events-html') return;
-
+async function fetchArrlEvents(src, srcName) {
   const maxPages = src.config.maxPages || 10;
-  const page1Url = (src.config.url || ARRL_BASE_URL).replace('PAGENUM', '1');
+  const baseUrl  = src.config.url || ARRL_BASE_URL;
+  const total    = { events: [], parsed: 0, rejectReasons: {} };
+  const addPage  = (page) => {
+    total.parsed += page.parsed;
+    for (const [why, n] of Object.entries(page.rejectReasons)) total.rejectReasons[why] = (total.rejectReasons[why] || 0) + n;
+    return page.events;
+  };
 
-  try {
-    httpLog(srcName, `Fetching ARRL Special Events page 1…`);
-    const page1Html = await httpGet(page1Url);
-    const totalPages = getArrlPageCount(page1Html, maxPages);
-    httpLog(srcName, `${totalPages} page(s) to fetch`);
+  httpLog(srcName, `Fetching ARRL Special Events page 1…`);
+  const page1Html  = await httpGet(baseUrl.replace('PAGENUM', '1'));
+  const totalPages = getArrlPageCount(page1Html, maxPages);
+  httpLog(srcName, `${totalPages} page(s) to fetch`);
+  let allEvents = addPage(parseArrlSpecialEventsPage(page1Html, srcName));
+  httpLog(srcName, `Page 1: ${allEvents.length} events`);
 
-    let allEvents = parseArrlSpecialEventsPage(page1Html, srcName);
-    httpLog(srcName, `Page 1: ${allEvents.length} events`);
-
-    for (let p = 2; p <= totalPages; p++) {
-      try {
-        await new Promise(r => setTimeout(r, 1500)); // polite delay
-        const pageUrl = ARRL_BASE_URL.replace('PAGENUM', p);
-        httpLog(srcName, `Fetching page ${p}…`);
-        const pageHtml = await httpGet(pageUrl);
-        const pageEvents = parseArrlSpecialEventsPage(pageHtml, srcName);
-        httpLog(srcName, `Page ${p}: ${pageEvents.length} events`);
-        allEvents = allEvents.concat(pageEvents);
-      } catch (e) {
-        httpLog(srcName, `Page ${p} error: ${e.message}`);
-      }
+  for (let p = 2; p <= totalPages; p++) {
+    try {
+      await new Promise(r => setTimeout(r, 1500)); // polite delay
+      httpLog(srcName, `Fetching page ${p}…`);
+      const pageEvents = addPage(parseArrlSpecialEventsPage(await httpGet(baseUrl.replace('PAGENUM', p)), srcName));
+      httpLog(srcName, `Page ${p}: ${pageEvents.length} events`);
+      allEvents = allEvents.concat(pageEvents);
+    } catch (e) {
+      httpLog(srcName, `Page ${p} error: ${e.message}`);
+      reject(total.rejectReasons, 'page fetch failed');
     }
-
-    // Deduplicate by eventId
-    const seen = new Set();
-    const deduped = allEvents.filter(e => {
-      if (seen.has(e.eventId)) return false;
-      seen.add(e.eventId); return true;
-    });
-
-    httpLog(srcName, `Total: ${deduped.length} events`);
-    specialEventsBySource.set(srcName, deduped);
-    specialEvents = mergeAllSpecialEvents();
-    specialEventsLastRefresh = Date.now();
-    broadcast({ type: 'special_events_refresh', data: { events: specialEvents, lastRefresh: specialEventsLastRefresh } });
-    src.status = 'live';
-    broadcastCompositeStatus();
-  } catch (e) {
-    src.status = 'error';
-    broadcast({ type: 'error', data: { message: `${srcName}: ${e.message}` } });
-    broadcastCompositeStatus();
   }
+
+  // Deduplicate by eventId
+  const seen = new Set();
+  total.events = allEvents.filter(e => {
+    if (seen.has(e.eventId)) { reject(total.rejectReasons, 'listed twice'); return false; }
+    seen.add(e.eventId); return true;
+  });
+  return total;
 }
 
-function scheduleSpecialEventsPoll(srcName) {
-  const src = sourceStates.get(srcName);
-  if (!src || src.type !== 'special-events-html') return;
-  const intervalMs = (src.config.pollSeconds || 21600) * 1000;
-  src.pollTimer = setTimeout(async () => {
-    await pollSpecialEventsSource(srcName);
-    scheduleSpecialEventsPoll(srcName);
-  }, intervalMs);
+// --- Special Events: 425 DX News (HTML) ---
+
+// Period cell -> dates. Forms seen: "till 31/12", "till 05/01 2027", "26/12-01/01 2027", "28/12",
+// "December", "January 2027", "till April 2027", "till ??/01 2027". A year, when printed, belongs
+// to the end date; a missing year is inferred. Month-only periods are approximate.
+function parse425Period(periodRaw, now = Date.now()) {
+  const txt  = String(periodRaw || '').replace(/\s+/g, ' ').trim();
+  const till = /^till\b/i.test(txt);
+  const nowY = new Date(now).getUTCFullYear();
+  const yM   = /\b(20\d{2})\b/.exec(txt);
+  const year = yM && Math.abs(parseInt(yM[1], 10) - nowY) <= 2 ? parseInt(yM[1], 10) : 0;  // ignore typos ("2017")
+  const body = txt.replace(/\b20\d{2}\b/g, ' ');
+
+  let st = null, en = null, approx = false;   // { mo, day } — day 0 = last day of the month
+  const dm = [...body.matchAll(/(\d{1,2}|\?\?)\/(\d{1,2})/g)]
+    .map(m => ({ day: m[1] === '??' ? 0 : parseInt(m[1], 10), mo: parseInt(m[2], 10) - 1 }))
+    .filter(d => d.mo >= 0 && d.mo <= 11 && d.day <= 31);
+  const months = [...body.matchAll(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/gi)]
+    .map(m => MONTH_IDX[m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase()]);
+  if (dm.length) {
+    if (till)                en = dm[dm.length - 1];
+    else if (dm.length >= 2) { st = dm[0]; en = dm[1]; }
+    else                     st = en = dm[0];
+  } else if (months.length) {
+    en = { mo: months[months.length - 1], day: 0 };
+    if (!till) st = { mo: months[0], day: 1 };
+  }
+  if (!st && !en) return { startDate: '', endDate: '', startIso: '', endIso: '', approx: false };
+
+  const lastDay = (y, mo) => new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+  const fix = (d) => {
+    if (d && d.day === 0) { approx = true; return { mo: d.mo, day: lastDay(year || nowY, d.mo) }; }
+    return d;
+  };
+  if (st && st.day === 0) { st = { mo: st.mo, day: 1 }; approx = true; }
+  st = fix(st); en = fix(en);
+  const startDate = st ? `${MONTH_ABBR[st.mo]} ${st.day}` : '';
+  const endDate   = en ? `${MONTH_ABBR[en.mo]} ${en.day}` : '';
+
+  let startIso = '', endIso = '';
+  if (year && en) {
+    const eMs = Date.UTC(year, en.mo, en.day);
+    endIso = isoOf(eMs);
+    if (st) {
+      let sMs = Date.UTC(year, st.mo, st.day);
+      if (sMs > eMs) sMs = Date.UTC(year - 1, st.mo, st.day);
+      startIso = isoOf(sMs);
+    }
+  } else {
+    ({ startIso, endIso } = inferIsoRange(startDate, endDate, now));
+  }
+  return { startDate, endDate, startIso, endIso, approx };
 }
 
-function startSpecialEventsSource(config) {
-  const srcName = config.name;
-  sourceStates.set(srcName, { type: 'special-events-html', config, pollTimer: null, status: 'polling' });
-  broadcast({ type: 'se_loading', data: { source: srcName } });
-  broadcastCompositeStatus();
-  pollSpecialEventsSource(srcName).then(() => scheduleSpecialEventsPoll(srcName));
-}
-
-// --- Special Events: 425 DX News ---
-
-const SE_KEYWORDS_425 = ['special event','special callsign','anniversary','celebrat','commemorat','award',' ses ','certificate'];
-const ONE_BY_ONE_RE = /^[AKNW]\d[A-Z]$/i;
-
-// Matches most valid amateur callsigns (prefix + digit + suffix)
-const CALL_EXTRACT_RE = /\b([A-Z]{1,3}[0-9][A-Z]{1,4}(?:\/[A-Z0-9]{1,4})?)\b/g;
-
-function stripHtml(s) {
-  return s.replace(/<[^>]+>/g, ' ')
-          .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ')
-          .replace(/\s+/g, ' ').trim();
-}
-
-function parse425DxPage(html, srcName) {
-  const events = [];
+// Each calendar row: <td>period</td><td><p><b>HEADLINE</b></p><code>ENTITY - description</code></td>
+// HEADLINE is "CALL[, CALL and CALL]: special callsign" or "CALL: Place (IOTA)". The headline names
+// the on-air callsigns; the description also mentions operators and QSL managers, so it is not
+// used for callsigns unless the headline has none ("active as CALL" fallback).
+// One event is produced per announced callsign.
+function parse425DxPage(html, srcName, srcUrl) {
+  const out = { events: [], parsed: 0, rejectReasons: {} };
   const seen = new Set();
   const trRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
   let trMatch;
@@ -1091,117 +1346,210 @@ function parse425DxPage(html, srcName) {
     const periodRaw = cells[0].replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
     const opHtml    = cells[1];
 
-    // All content lives in a <code> block: "ENTITY   -   description with callsigns"
     const codeM = /<code[^>]*>([\s\S]*?)<\/code>/i.exec(opHtml);
     if (!codeM) continue;
-    const codeText = stripHtml(codeM[1]);
+    out.parsed++;
+    try {
+      // Words hyphenated across a line break ("his-<br>tory") are rejoined
+      const codeText = stripHtml(codeM[1].replace(/([a-z])-\s*<br\s*\/?>\s*/gi, '$1'));
+      const headM    = /<b>([\s\S]*?)<\/b>/i.exec(opHtml);
+      const headline = headM ? stripHtml(headM[1]) : '';
 
-    const dashIdx = codeText.indexOf(' - ');
-    if (dashIdx < 0) continue;
-    const entity      = codeText.slice(0, dashIdx).trim();
-    const description = codeText.slice(dashIdx + 3).trim();
+      // "ENTITY - description" or "TOPIC ---> description"
+      const sepM = /\s-{1,3}\s?>\s|\s-\s/.exec(codeText);
+      const entity      = sepM ? codeText.slice(0, sepM.index).trim() : '';
+      const description = sepM ? codeText.slice(sepM.index + sepM[0].length).trim() : codeText;
 
-    // SE classification — skip regular DXpeditions without SE language or 1x1 calls
-    const textLower = description.toLowerCase();
-    let confidence = 0.5;
-    for (const kw of SE_KEYWORDS_425) {
-      if (textLower.includes(kw)) { confidence = 0.85; break; }
-    }
+      // SE classification — skip regular DXpeditions without SE language
+      const colonIdx  = headline.indexOf(':');
+      const headLabel = colonIdx >= 0 ? headline.slice(colonIdx + 1) : headline;
+      if (!hasSeLanguage(`${headLabel} ${description}`)) { reject(out.rejectReasons, 'DXpedition, not a special event'); continue; }
 
-    // Extract callsigns from description
-    const callSigns = [];
-    CALL_EXTRACT_RE.lastIndex = 0;
-    let cm;
-    while ((cm = CALL_EXTRACT_RE.exec(description)) !== null) {
-      const c = cm[1].toUpperCase();
-      if (!callSigns.includes(c)) callSigns.push(c);
-    }
-    // 1x1 US calls (e.g. W1A) are SE by nature
-    if (confidence < 0.85 && callSigns.some(c => ONE_BY_ONE_RE.test(c))) confidence = 0.75;
+      // Callsigns: the headline before the colon, split on commas / "and"
+      const headCalls = (colonIdx >= 0 ? headline.slice(0, colonIdx) : headline)
+        .replace(/\([^)]*\)/g, ' ').split(/,|\band\b|\s-\s|(?<=\/\w+)-/i);
+      let callSigns = [...new Set(headCalls.map(normalizeAnnouncedCall).filter(Boolean))];
+      if (!callSigns.length) {
+        const activeAsM = /active as\s+([A-Z0-9]+(?:\/[A-Z0-9]+)?)/.exec(description);
+        const c = activeAsM ? normalizeAnnouncedCall(activeAsM[1]) : '';
+        if (c) callSigns = [c];
+      }
+      if (!callSigns.length) { reject(out.rejectReasons, 'callsign not announced'); continue; } // can't match live spots
 
-    if (confidence < 0.75) continue;
-    if (callSigns.length === 0) continue; // no callsign → can't populate SE badge
+      const period = parse425Period(periodRaw);
+      const dates  = computeDateFields(period.startDate, period.endDate, period.startIso, period.endIso);
+      if (period.approx) dates.dateWarning = dates.dateWarning || 'Dates are approximate (month only)';
 
-    // Prefer "active as CALL" pattern; otherwise use last extracted callsign
-    const activeAsM = /active as\s+([A-Z]{1,3}[0-9][A-Z]{1,4}(?:\/[A-Z0-9]{1,4})?)/i.exec(description);
-    const primaryCall = activeAsM
-      ? activeAsM[1].toUpperCase()
-      : callSigns[callSigns.length - 1];
+      const freqMs = description.match(/\b\d{1,2}\.\d{3}\b/g) || [];
+      const frequencies = freqMs.filter(f => { const mhz = parseFloat(f); return mhz >= 1 && mhz <= 30; });
+      const bands = [...new Set([
+        ...frequencies.map(f => freqToBand(parseFloat(f) * 1000)).filter(b => b !== 'unknown'),
+        ...bandsFromText(description.replace(/(\d)\s*metres?\b/gi, '$1m')),
+      ])];
+      const rawText = `${periodRaw} ${headline} ${codeText}`.replace(/\s+/g, ' ').trim();
+      const title   = `${entity && entity.length <= 8 ? entity + ': ' : ''}${description.slice(0, 90)}`;
 
-    // Parse date period: "till 27/06", "28/06-04/07", "28/06"
-    let startDate = '', endDate = '';
-    const rangeM  = /(\d{1,2}\/\d{1,2})\s*[-–]\s*(\d{1,2}\/\d{1,2})/.exec(periodRaw);
-    const tillM   = /till\s+(\d{1,2}\/\d{1,2})/i.exec(periodRaw);
-    const singleM = /^(\d{1,2}\/\d{1,2})$/.exec(periodRaw.trim());
-    if (rangeM)       { startDate = dmToMonDay(rangeM[1]); endDate = dmToMonDay(rangeM[2]); }
-    else if (tillM)   { endDate = dmToMonDay(tillM[1]); }
-    else if (singleM) { startDate = endDate = dmToMonDay(singleM[1]); }
-
-    const freqMs = description.match(/\b\d{1,2}\.\d{3}\b/g) || [];
-    const frequencies = freqMs.filter(f => { const mhz = parseFloat(f); return mhz >= 1 && mhz <= 30; });
-    const bands = [...new Set(frequencies.map(f => freqToBand(parseFloat(f) * 1000)).filter(b => b !== 'unknown'))];
-    const rawText = `${periodRaw} ${entity} ${description}`.replace(/\s+/g, ' ').trim();
-    const eventId = `425dx-${primaryCall}-${(startDate || endDate || String(Date.now())).replace(/[\/\s]/g, '-')}`;
-    if (seen.has(eventId)) continue;
-    seen.add(eventId);
-
-    const { dateQuality, dateWarning, sortStartUtc } = computeDateFields(startDate, endDate);
-    events.push({
-      eventId, source: srcName,
-      title: `${entity}: ${description.slice(0, 80)}`,
-      callSign: primaryCall, callSigns,
-      startDate, endDate, startTimeUtc: '', endTimeUtc: '',
-      city: '', state: '', locationText: entity,
-      frequencies, bands,
-      qslInfo: /\bQSL\b/i.test(rawText) ? 'QSL' : '',
-      certificateInfo: /\bCertificate\b/i.test(rawText) ? 'Certificate' : '',
-      website: '', description, rawText, confidence,
-      dateQuality, dateWarning, sortStartUtc,
-      lastUpdated: Date.now(),
-    });
+      for (const callSign of callSigns) {
+        const eventId = `425dx-${callSign}-${dates.startIso || dates.endIso || 'undated'}`;
+        if (seen.has(eventId)) { reject(out.rejectReasons, 'listed twice'); continue; }
+        seen.add(eventId);
+        out.events.push({
+          eventId, source: srcName, sourceUrl: srcUrl,
+          title, callSign, callSigns,
+          startDate: period.startDate, endDate: period.endDate, startTimeUtc: '', endTimeUtc: '',
+          city: '', state: '', locationText: entity, entity,
+          frequencies, bands,
+          qslInfo: /\bQSL\b/i.test(description) ? 'QSL' : '',
+          certificateInfo: /\bCertificate\b/i.test(description) ? 'Certificate' : '',
+          website: '', description, rawText, confidence: 0.85,
+          ...dates,
+          lastUpdated: Date.now(),
+        });
+      }
+    } catch (_) { reject(out.rejectReasons, 'unreadable entry'); }
   }
-  return events;
+  return out;
 }
 
-async function poll425DxSource(srcName) {
-  const src = sourceStates.get(srcName);
-  if (!src || src.type !== '425dx-se') return;
+async function fetch425DxEvents(src, srcName) {
   const url = src.config.url || 'https://www.425dxn.org/index.php?op=wcal';
+  httpLog(srcName, `Fetching 425 DX News calendar…`);
+  return parse425DxPage(await httpGet(url), srcName, url);
+}
+
+// --- Special Events: VA3RJ DX Calendar (HTML) ---
+
+const VA3RJ_URL = 'https://www.qsl.net/va3rj/dx_cal.html';
+const VA3RJ_ISO_RE = /(\d{4}-\d{2}-\d{2})(\?)?/;
+
+// One table row per callsign, cells are unclosed <td>s:
+//   Call | DXCC (title="288  (UR-UZ) Ukraine") | IOTA | Start YYYY-MM-DD | End YYYY-MM-DD[?] | Comment
+// The calendar mixes DXpeditions with special events; only special events are kept.
+function parseVa3rjPage(html, srcName, srcUrl) {
+  const out = { events: [], parsed: 0, rejectReasons: {} };
+  const tblIdx = html.indexOf('summary="DX Calendar"');
+  if (tblIdx < 0) return out;
+  const tblEnd = html.indexOf('</table>', tblIdx);
+  const rows   = html.slice(tblIdx, tblEnd < 0 ? undefined : tblEnd).split(/<tr[^>]*>/i).slice(1);
+  const todayLo = isoOf(Date.now() - 30 * DAY_MS);
+  const seen = new Set();
+
+  for (const row of rows) {
+    const cells = row.split(/<td/i).slice(1).map(c => c.slice(c.indexOf('>') + 1));
+    if (cells.length < 6) continue;            // header row uses <th>
+    out.parsed++;
+    try {
+      const callSign = normalizeAnnouncedCall(stripHtml(cells[0]));
+      if (!callSign) { reject(out.rejectReasons, 'callsign not announced'); continue; }
+      const titleM = /title="([^"]*)"/i.exec(row.split(/<td/i)[2] || '');
+      const entity = titleM ? titleM[1].replace(/^\s*\d+\s*\([^)]*\)\s*/, '').trim() : stripHtml(cells[1]);
+      const iota   = stripHtml(cells[2]);
+      const sM = VA3RJ_ISO_RE.exec(stripHtml(cells[3]));
+      const eM = VA3RJ_ISO_RE.exec(stripHtml(cells[4]));
+      const startIso = sM ? sM[1] : '';
+      const endIso   = eM ? eM[1] : '';
+      const description = stripHtml(cells.slice(5).join(' ').replace(/-\s*<br\s*\/?>\s*/gi, '-'));
+
+      if (endIso && endIso < todayLo) { reject(out.rejectReasons, 'already ended'); continue; }
+
+      // Special event when the comment says so, or the callsign itself is an obvious special call
+      const baseCall = callSign.split('/').sort((a, b) => b.length - a.length)[0];
+      let confidence = 0;
+      if (hasSeLanguage(description))                                              confidence = 0.90;
+      else if (/\d{3,}/.test(baseCall) || baseCall.length >= 7 || ONE_BY_ONE_RE.test(baseCall)) confidence = 0.80;
+      if (!confidence) { reject(out.rejectReasons, 'DXpedition, not a special event'); continue; }
+
+      const eventId = `va3rj-${callSign}-${startIso || endIso}`;
+      if (seen.has(eventId)) { reject(out.rejectReasons, 'listed twice'); continue; }
+      seen.add(eventId);
+
+      const qslM  = /\bQSL\b.*$/i.exec(description);
+      const title = (qslM ? description.slice(0, qslM.index) : description).replace(/[\s.,;:]+$/, '').slice(0, 110) || callSign;
+      const dates = computeDateFields(displayFromIso(startIso), displayFromIso(endIso), startIso, endIso);
+      if (eM && eM[2]) dates.dateWarning = 'End date is approximate';
+
+      out.events.push({
+        eventId, source: srcName, sourceUrl: srcUrl,
+        title, callSign, callSigns: [callSign],
+        startDate: displayFromIso(startIso), endDate: displayFromIso(endIso), startTimeUtc: '', endTimeUtc: '',
+        city: '', state: '', entity,
+        locationText: iota && !/^none$/i.test(iota) ? `${entity} (${iota})` : entity,
+        frequencies: [], bands: bandsFromText(description),
+        qslInfo: qslM ? qslM[0].replace(/\s*\[C\]\s*/gi, ' ').trim() : '',
+        certificateInfo: /\[C\]|certificate/i.test(description) ? 'Certificate' : '',
+        website: '', description,
+        rawText: stripHtml(row), confidence,
+        ...dates,
+        lastUpdated: Date.now(),
+      });
+    } catch (_) { reject(out.rejectReasons, 'unreadable entry'); }
+  }
+  return out;
+}
+
+async function fetchVa3rjEvents(src, srcName) {
+  const url = src.config.url || VA3RJ_URL;
+  httpLog(srcName, `Fetching VA3RJ DX Calendar…`);
+  return parseVa3rjPage(await httpGet(url), srcName, url);
+}
+
+// --- Special Events: source runner (shared by every SE source type) ---
+
+// Each fetcher resolves to { events, parsed, rejectReasons }
+const SE_FETCHERS = {
+  'special-events-html': fetchArrlEvents,
+  '425dx-se':            fetch425DxEvents,
+  'va3rj-se':            fetchVa3rjEvents,
+};
+const isSeSourceType = type => Object.prototype.hasOwnProperty.call(SE_FETCHERS, type);
+
+async function pollSeSource(srcName) {
+  const src = sourceStates.get(srcName);
+  if (!src || !isSeSourceType(src.type)) return;
+  const h = seHealthFor(srcName, src.type);
+  h.lastAttempt = Date.now();
   try {
-    httpLog(srcName, `Fetching 425 DX News calendar…`);
-    const html   = await httpGet(url);
-    const events = parse425DxPage(html, srcName);
-    httpLog(srcName, `${events.length} special events found`);
+    const { events, parsed, rejectReasons } = await SE_FETCHERS[src.type](src, srcName);
+    // A page that yields no rows at all means the site layout changed — keep the cached events
+    if (!parsed) throw new Error('page layout not recognized (0 entries found)');
+    const rejected = Object.values(rejectReasons).reduce((a, n) => a + n, 0);
+    Object.assign(h, { status: 'OK', lastRefresh: Date.now(), parsed, accepted: events.length,
+                       rejected, rejectReasons, error: '', durationMs: Date.now() - h.lastAttempt });
+    httpLog(srcName, `${events.length} special events accepted, ${rejected} rejected (of ${parsed})`);
     specialEventsBySource.set(srcName, events);
     specialEvents = mergeAllSpecialEvents();
     specialEventsLastRefresh = Date.now();
-    broadcast({ type: 'special_events_refresh', data: { events: specialEvents, lastRefresh: specialEventsLastRefresh } });
+    rescanRecentSpotsForSe();
     src.status = 'live';
-    broadcastCompositeStatus();
   } catch (e) {
-    httpLog(srcName, `Error: ${e.message}`);
+    // Fault tolerance: keep showing cached events from this source, flag it in Source Health
+    const why = e.message || e.code || 'site could not be reached';
+    Object.assign(h, { status: specialEventsBySource.has(srcName) ? 'STALE' : 'FAILED',
+                       error: why, durationMs: Date.now() - h.lastAttempt });
+    httpLog(srcName, `Error: ${why}`);
     src.status = 'error';
-    broadcast({ type: 'error', data: { message: `${srcName}: ${e.message}` } });
-    broadcastCompositeStatus();
+    broadcast({ type: 'error', data: { message: `${srcName}: ${why}` } });
   }
+  broadcastSeState();
+  broadcastCompositeStatus();
 }
 
-function schedule425DxPoll(srcName) {
+function scheduleSeSourcePoll(srcName) {
   const src = sourceStates.get(srcName);
-  if (!src || src.type !== '425dx-se') return;
+  if (!src || !isSeSourceType(src.type)) return;
   const intervalMs = (src.config.pollSeconds || 21600) * 1000;
   src.pollTimer = setTimeout(async () => {
-    await poll425DxSource(srcName);
-    schedule425DxPoll(srcName);
+    await pollSeSource(srcName);
+    scheduleSeSourcePoll(srcName);
   }, intervalMs);
 }
 
-function start425DxSource(config) {
+function startSeSource(config) {
   const srcName = config.name;
-  sourceStates.set(srcName, { type: '425dx-se', config, pollTimer: null, status: 'polling' });
+  sourceStates.set(srcName, { type: config.type, config, pollTimer: null, status: 'polling' });
   broadcast({ type: 'se_loading', data: { source: srcName } });
   broadcastCompositeStatus();
-  poll425DxSource(srcName).then(() => schedule425DxPoll(srcName));
+  pollSeSource(srcName).then(() => scheduleSeSourcePoll(srcName));
 }
 
 // --- QRZ XML Lookup ---
@@ -1471,10 +1819,8 @@ app.post('/api/connect', (req, res) => {
       startSotaSource(src);
     } else if (src.type === 'rbn-telnet' && src.host && src.port) {
       openRbnSource(src, callsign.trim());
-    } else if (src.type === 'special-events-html' && src.url) {
-      startSpecialEventsSource(src);
-    } else if (src.type === '425dx-se' && src.url) {
-      start425DxSource(src);
+    } else if (isSeSourceType(src.type) && src.url) {
+      startSeSource(src);
     }
   }
   res.json({ status: 'connecting' });
@@ -1642,7 +1988,7 @@ app.post('/api/dupe-check', async (req, res) => {
 });
 
 app.get('/api/special-events', (_req, res) => {
-  res.json({ events: specialEvents, lastRefresh: specialEventsLastRefresh });
+  res.json(seStatePayload());
 });
 
 app.get('/api/propagation', (_req, res) => {
@@ -1659,8 +2005,7 @@ app.post('/api/special-events/refresh', async (_req, res) => {
   seManualThrottleAt = now;
   let found = false;
   for (const [name, src] of sourceStates) {
-    if (src.type === 'special-events-html') { pollSpecialEventsSource(name); found = true; }
-    else if (src.type === '425dx-se')       { poll425DxSource(name); found = true; }
+    if (isSeSourceType(src.type)) { pollSeSource(name); found = true; }
   }
   if (!found) return res.status(400).json({ error: 'No active special events source — connect first' });
   res.json({ status: 'refreshing' });
@@ -2306,8 +2651,8 @@ wss.on('connection', (ws) => {
   ws.send(JSON.stringify({ type: 'status', data: getCompositeStatus() }));
 
   // Send cached special events immediately so the tab is populated before a full poll completes
-  if (specialEvents.length) {
-    ws.send(JSON.stringify({ type: 'special_events_refresh', data: { events: specialEvents, lastRefresh: specialEventsLastRefresh } }));
+  if (specialEvents.length || seSourceHealth.size) {
+    ws.send(JSON.stringify({ type: 'special_events_refresh', data: seStatePayload() }));
   }
 
   // Send cached propagation data if available

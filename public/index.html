@@ -522,6 +522,24 @@
   .se-event-badge { display:inline-block; padding:0 4px; border-radius:2px; font-size:9px; font-weight:700; background:#330033; color:#cc88ff; border:1px solid #5a1a5a; margin-left:4px; vertical-align:middle; cursor:help; }
   #seRefreshBar { display:flex; align-items:center; gap:8px; padding:4px 8px; background:#111; border-bottom:1px solid #222; font-size:11px; color:#888; }
   #seRefreshBar button { padding:2px 10px; font-size:11px; }
+  /* Heard Today / Source Health sections reuse the .nets-section look */
+  #seWrapper .nets-section-body { max-height: 26vh; overflow-y: auto; }
+  #seHeardTable, #seHealthTable { table-layout: fixed; }
+  #seHeardTable th:nth-child(1) { width: 10%; } #seHeardTable th:nth-child(2) { width: 9%; }
+  #seHeardTable th:nth-child(3) { width: 30%; } #seHeardTable th:nth-child(4) { width: 7%; }
+  #seHeardTable th:nth-child(5) { width: 5%; }  #seHeardTable th:nth-child(6) { width: 6%; }
+  #seHeardTable th:nth-child(7) { width: 8%; }  #seHeardTable th:nth-child(8) { width: 5%; }
+  #seHeardTable th:nth-child(9) { width: 8%; }
+  #seHealthTable th:nth-child(1) { width: 15%; } #seHealthTable th:nth-child(8) { width: 34%; }
+  #seHeardTable td, #seHealthTable td { cursor: default; }
+  #seHeardBody tr { cursor: pointer; }
+  .se-heard-fresh { color:#44ee44; font-weight:700; }
+  .se-health-summary { font-weight:400; font-size:10px; text-transform:none; letter-spacing:0; }
+  .se-src-extra { color:#5a7aaa; font-size:9px; margin-left:4px; }
+  .se-date-year { color:#8090b0; font-size:10px; }
+  .se-date-approx { color:#cc9933; cursor:help; }
+  .sep-supp { margin-top:8px; padding-top:6px; border-top:1px solid #223; font-size:11px; color:#BFC7D5; }
+  .sep-supp b { color:#8090b0; font-weight:600; }
 
   /* Active Nets tab */
   #netsWrapper { flex: 1; overflow-y: auto; display: none; flex-direction: column; }
@@ -888,12 +906,29 @@
     <button id="btnSeRefresh">Refresh</button>
     <span id="seLastRefresh">Not yet loaded</span>
   </div>
+  <!-- Heard Today: special-event callsigns spotted live in the last 24 h (hidden when empty) -->
+  <div class="nets-section" id="seHeardSection" style="display:none">
+    <div class="nets-section-hdr" data-section="seHeardBodyWrap">
+      <span class="nets-section-title">&#9679; Heard Today</span>
+      <span class="nets-count" id="seHeardCount"></span>
+      <span class="nets-toggle">&#9660;</span>
+    </div>
+    <div class="nets-section-body" id="seHeardBodyWrap">
+      <table id="seHeardTable">
+        <thead><tr>
+          <th>Last Heard</th><th>Callsign</th><th>Event</th><th>Freq</th><th>Band</th><th>Mode</th>
+          <th>Spotter</th><th>Spots</th><th>Bands Heard</th><th>Comment</th>
+        </tr></thead>
+        <tbody id="seHeardBody"></tbody>
+      </table>
+    </div>
+  </div>
   <div class="table-wrapper">
     <table id="seTable">
       <thead><tr>
         <th data-secol="status">Status</th>
         <th data-secol="sortStartUtc">Start</th>
-        <th data-secol="endDate">End</th>
+        <th data-secol="endIso">End</th>
         <th data-secol="callSign">Callsign</th>
         <th data-secol="title">Event</th>
         <th data-secol="locationText">Location</th>
@@ -904,6 +939,22 @@
       </tr></thead>
       <tbody id="seBody"></tbody>
     </table>
+  </div>
+  <!-- Source Health: per-source fetch results (collapsed unless a source has a problem) -->
+  <div class="nets-section" id="seHealthSection" style="display:none">
+    <div class="nets-section-hdr" data-section="seHealthBodyWrap">
+      <span class="nets-section-title">&#9736; Source Health <span class="se-health-summary" id="seHealthSummary"></span></span>
+      <span class="nets-toggle">&#9654;</span>
+    </div>
+    <div class="nets-section-body collapsed" id="seHealthBodyWrap">
+      <table id="seHealthTable">
+        <thead><tr>
+          <th>Source</th><th>Last Refresh</th><th>Entries Read</th><th>Events Accepted</th><th>Rejected</th>
+          <th>Merged Into Others</th><th>Status</th><th>Details</th>
+        </tr></thead>
+        <tbody id="seHealthBody"></tbody>
+      </table>
+    </div>
   </div>
 </div>
 
@@ -1429,6 +1480,7 @@
           <option value="rbn-telnet">RBN Telnet</option>
           <option value="special-events-html">Special Events (ARRL)</option>
           <option value="425dx-se">Special Events (425DX)</option>
+          <option value="va3rj-se">Special Events (VA3RJ)</option>
         </select>
       </div>
       <div id="telnetFields">
@@ -1467,7 +1519,7 @@
 
   // Increment when DEFAULT_SOURCES gains new entries — triggers a one-time merge into
   // existing localStorage so users automatically see new source types.
-  const SOURCES_VER = 4;
+  const SOURCES_VER = 5;
 
   const DEFAULT_TIMEZONE = 'America/New_York';
   const DEFAULT_CLOCKFMT = '12h';
@@ -1582,6 +1634,9 @@
       pollSeconds: 21600, maxPages: 10, enabled: true, isDefault: false },
     { name: '425 DX News', type: '425dx-se',
       url: 'https://www.425dxn.org/index.php?op=wcal',
+      pollSeconds: 21600, enabled: true, isDefault: false },
+    { name: 'VA3RJ DX Calendar', type: 'va3rj-se',
+      url: 'https://www.qsl.net/va3rj/dx_cal.html',
       pollSeconds: 21600, enabled: true, isDefault: false },
   ];
 
@@ -1912,6 +1967,8 @@
   let fdSpots      = [];
   let specialEvents    = [];
   let seLastRefresh    = 0;
+  let seHealth         = [];        // per-source fetch results (Source Health section)
+  let seHeard          = [];        // SE callsigns spotted live in the last 24 h (Heard Today section)
   let seCallsignSet    = new Set(); // for live-spot indicator
   let seLoadingSources = new Set(); // sources actively fetching SE data
   let netsData         = { nets: [], favorites: [], sourceHealth: {} };
@@ -2307,6 +2364,7 @@
       else if (msg.type === 'sota_refresh') { sotaSpots = msg.data || []; if (currentTab === 'sota') renderSotaTable(); else document.getElementById('sotaSpotCount').textContent = `${sotaSpots.length} spots`; }
       else if (msg.type === 'se_loading')          { seLoadingSources.add(msg.data.source); if (currentTab === 'se') renderSeTable(); }
       else if (msg.type === 'special_events_refresh') { seLoadingSources.clear(); handleSeRefresh(msg.data); }
+      else if (msg.type === 'se_heard')            { seHeard = msg.data.heard || []; if (currentTab === 'se') renderSeHeard(); }
       else if (msg.type === 'propagation')         { propData = msg.data; renderPropBar(); }
       else if (msg.type === 'nets_refresh')        { netsData = msg.data; if (currentTab === 'nets') renderNetsTab(); updateNetsLastRefresh(); }
       else if (msg.type === 'rbn_spot')     { addRbnSpot(msg.data); }
@@ -2820,14 +2878,14 @@
       if (h.includes(query)) {
         const status  = computeSeStatus(ev);
         const [statusLabel] = SE_STATUS_INFO[status] || [status.toUpperCase()];
-        const dateStr = ev.startDate && ev.endDate ? `${ev.startDate}–${ev.endDate}` : (ev.startDate || ev.endDate || '');
+        const dateStr = [seDateText(ev.startDate, ev.startIso), seDateText(ev.endDate, ev.endIso)].filter(Boolean).join('–');
         const freqStr = (ev.frequencies || []).join(' ') || '';
         const qslStr  = [ev.qslInfo, ev.certificateInfo].filter(Boolean).join(' + ') || '';
         searchResults.push({
           _type: 'se', _time: dateStr, _age: statusLabel,
           _band: (ev.bands || [])[0] || '', _mode: '', _freq: freqStr,
           _call: ev.callSign, _info: ev.locationText || '',
-          _comment: ev.title, _source: ev.source,
+          _comment: ev.title, _source: seSourceNames(ev).join(', '),
           _qrzCall: ev.callSign,
         });
       }
@@ -3686,55 +3744,28 @@
 
   // --- Special Events ---
 
-  const ARRL_MONTH_IDX = {jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
-
-  function parseArrlDateStr(str) {
-    const m = /([A-Za-z]{3})\s+(\d+)/i.exec(String(str).trim());
-    if (!m) return null;
-    const mo = ARRL_MONTH_IDX[m[1].toLowerCase()];
-    if (mo === undefined) return null;
-    return { month: mo, day: parseInt(m[2], 10) };
-  }
-
-  function resolveSeDate(parsed, refNow, yearOffset) {
-    const year = refNow.getUTCFullYear() + (yearOffset || 0);
-    return new Date(Date.UTC(year, parsed.month, parsed.day));
-  }
-
+  // The backend resolves every event to startIso / endIso ("YYYY-MM-DD", '' when unknown),
+  // so status is a plain date comparison — no year guessing in the browser.
   function computeSeStatus(ev) {
-    const sp = parseArrlDateStr(ev.startDate);
-    const ep = parseArrlDateStr(ev.endDate);
-    if (!sp && !ep) return 'date_unknown';
+    const start = ev.startIso ? Date.parse(ev.startIso + 'T00:00:00Z') : NaN;
+    const end   = ev.endIso   ? Date.parse(ev.endIso   + 'T00:00:00Z') + 86400000 : NaN;  // through end of day
+    const now   = Date.now();
+    const hasStart = !isNaN(start), hasEnd = !isNaN(end);
+    if (!hasStart && !hasEnd) return 'date_unknown';
+    if (hasStart && hasEnd) return now < start ? 'upcoming' : now <= end ? 'active' : 'expired';
+    if (hasEnd)             return now <= end ? 'active_unknown_start' : 'expired';
+    return now < start ? 'upcoming_unknown_end' : 'active_unknown_end';
+  }
 
-    const now   = new Date();
-    const nowMs = now.getTime();
-    const SIX_MONTHS = 180 * 86400000;
-    const DAY_MS = 86400000;
+  // "Jun 20" plus the year when it is not the current one: "Jun 20, 2027"
+  function seDateText(display, iso) {
+    if (!display) return '';
+    const year = iso ? iso.slice(0, 4) : '';
+    return year && year !== String(new Date().getUTCFullYear()) ? `${display}, ${year}` : display;
+  }
 
-    if (sp && ep) {
-      let start = resolveSeDate(sp, now);
-      let end   = resolveSeDate(ep, now);
-      if (end < start) end = resolveSeDate(ep, now, 1);
-      if (start < new Date(nowMs - SIX_MONTHS)) {
-        start = resolveSeDate(sp, now, 1);
-        end   = resolveSeDate(ep, now, end < start ? 2 : 1);
-        if (end < start) end = resolveSeDate(ep, now, 2);
-      }
-      if (nowMs >= start.getTime() && nowMs <= end.getTime() + DAY_MS) return 'active';
-      if (nowMs < start.getTime()) return 'upcoming';
-      return 'expired';
-    }
-
-    if (!sp && ep) {
-      let end = resolveSeDate(ep, now);
-      if (end < new Date(nowMs - SIX_MONTHS)) end = resolveSeDate(ep, now, 1);
-      return nowMs <= end.getTime() + DAY_MS ? 'active_unknown_start' : 'expired';
-    }
-
-    // sp && !ep
-    let start = resolveSeDate(sp, now);
-    if (start < new Date(nowMs - SIX_MONTHS)) start = resolveSeDate(sp, now, 1);
-    return nowMs < start.getTime() ? 'upcoming_unknown_end' : 'active_unknown_end';
+  function seSourceNames(ev) {
+    return ev.sources && ev.sources.length ? ev.sources : [ev.source].filter(Boolean);
   }
 
   function updateSeCallsignSet() {
@@ -3767,8 +3798,9 @@
     if (fState && !(ev.state || '').toUpperCase().includes(fState)) return false;
     if (fBand && !(ev.bands || []).includes(fBand)) return false;
     if (fText) {
-      const hay = [ev.callSign, ev.title, ev.locationText, ev.city, ev.state,
-                   ev.description, ev.website, ev.qslInfo, ev.certificateInfo].join(' ').toLowerCase();
+      const hay = [ev.callSign, ev.title, ev.locationText, ev.city, ev.state, ev.entity,
+                   ev.description, ev.website, ev.qslInfo, ev.certificateInfo,
+                   ...seSourceNames(ev), ...(ev.supplemental || []).map(x => x.text)].join(' ').toLowerCase();
       if (!hay.includes(fText)) return false;
     }
     return true;
@@ -3833,16 +3865,21 @@
         const [statusLabel, statusCls] = SE_STATUS_INFO[status] || [status.toUpperCase(), 'se-status-unknown'];
         const statusHtml  = `<span class="${statusCls}">${statusLabel}</span>`;
         const startDisplay = ev.startDate
-          ? esc(ev.startDate) + (ev.startTimeUtc ? ' ' + esc(ev.startTimeUtc) : '')
+          ? esc(seDateText(ev.startDate, ev.startIso)) + (ev.startTimeUtc ? ' ' + esc(ev.startTimeUtc) : '')
           : '<span class="se-date-unknown">Unknown</span>';
         const endDisplay   = ev.endDate
-          ? esc(ev.endDate) + (ev.endTimeUtc ? ' ' + esc(ev.endTimeUtc) : '')
+          ? esc(seDateText(ev.endDate, ev.endIso)) + (ev.endTimeUtc ? ' ' + esc(ev.endTimeUtc) : '')
           : '<span class="se-date-unknown">Unknown</span>';
         const qualityBadge = ev.dateQuality === 'Partial'
           ? `<span class="se-quality-partial" title="${esc(ev.dateWarning||'Partial date')}">Partial</span>`
           : ev.dateQuality === 'Unknown'
             ? `<span class="se-quality-unknown" title="${esc(ev.dateWarning||'No dates')}">Unknown</span>`
-            : '';
+            : ev.dateWarning
+              ? `<span class="se-date-approx" title="${esc(ev.dateWarning)}"> ≈</span>`
+              : '';
+        const srcNames = seSourceNames(ev);
+        const srcHtml  = esc(srcNames[0] || '') + (srcNames.length > 1
+          ? `<span class="se-src-extra" title="Also listed by: ${esc(srcNames.slice(1).join(', '))}">+${srcNames.length - 1}</span>` : '');
         const freqStr = (ev.frequencies || []).join(' ') + (ev.bands && ev.bands.length ? ` (${ev.bands.join(', ')})` : '');
         const qslStr  = [ev.qslInfo, ev.certificateInfo].filter(Boolean).join(' + ') || '';
         const webLink = ev.website
@@ -3858,7 +3895,7 @@
           <td style="font-size:10px">${esc(freqStr)}</td>
           <td style="font-size:10px">${esc(qslStr)}</td>
           <td>${webLink}</td>
-          <td class="source">${esc(ev.source)}</td>`;
+          <td class="source">${srcHtml}</td>`;
         frag.appendChild(tr);
       });
     }
@@ -3866,6 +3903,8 @@
     tbody.textContent = '';
     tbody.appendChild(frag);
     updateTabSortIndicators('seTable', 'data-secol', seSortState);
+    renderSeHeard();
+    renderSeHealth();
   }
 
   function updateSeLastRefreshLabel() {
@@ -3878,12 +3917,88 @@
 
   function handleSeRefresh(data) {
     specialEvents = data.events || [];
-    seLastRefresh = data.lastRefresh || Date.now();
+    seLastRefresh = data.lastRefresh || seLastRefresh;
+    seHealth      = data.health || seHealth;
+    seHeard       = data.heard  || seHeard;
     updateSeCallsignSet();
     updateSeLastRefreshLabel();
+    renderSeHealth();   // always: its header carries the problem summary
     if (currentTab === 'se') renderSeTable();
     // Re-render live spots to show/hide special event badges
     renderTable();
+  }
+
+  // --- SE Heard Today ---
+
+  function renderSeHeard() {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    const rows   = seHeard.filter(h => h.lastHeard >= cutoff);
+    const qc     = (qrzEnabled || dupeEnabled) ? ' qrz-link' : '';
+    document.getElementById('seHeardSection').style.display = rows.length ? '' : 'none';
+    document.getElementById('seHeardCount').textContent =
+      `${rows.length} station${rows.length !== 1 ? 's' : ''} · last 24 h`;
+    const frag = document.createDocumentFragment();
+    for (const h of rows) {
+      const tr = document.createElement('tr');
+      tr.dataset.eventid = h.eventId || '';
+      tr.dataset.band    = h.band || '';
+      tr.dataset.mode    = h.mode || '';
+      const t     = new Date(h.lastHeard);
+      const hhmm  = `${String(t.getUTCHours()).padStart(2, '0')}${String(t.getUTCMinutes()).padStart(2, '0')}Z`;
+      const fresh = Date.now() - h.lastHeard < 15 * 60 * 1000;
+      tr.innerHTML = `
+        <td class="time${fresh ? ' se-heard-fresh' : ''}" title="First heard ${esc(ageFromMs(h.firstHeard))} ago">${hhmm} <span class="se-date-year">${esc(ageFromMs(h.lastHeard))} ago</span></td>
+        <td class="call${qc}" data-qrz="${esc(h.call)}">${esc(h.call)}</td>
+        <td>${esc(h.title || '')}</td>
+        <td>${esc(h.freq)}</td>
+        <td>${esc(h.band === 'unknown' ? '' : h.band)}</td>
+        <td>${esc(h.mode === 'Unknown' ? '' : h.mode)}</td>
+        <td class="source">${esc(h.spotter)}</td>
+        <td>${h.count}</td>
+        <td style="font-size:10px">${esc((h.bands || []).join(', '))}</td>
+        <td style="font-size:10px">${esc(h.comment || '')}</td>`;
+      frag.appendChild(tr);
+    }
+    const tbody = document.getElementById('seHeardBody');
+    tbody.textContent = '';
+    tbody.appendChild(frag);
+  }
+
+  // --- SE Source Health ---
+
+  function renderSeHealth() {
+    const section = document.getElementById('seHealthSection');
+    section.style.display = seHealth.length ? '' : 'none';
+    const bad = seHealth.filter(h => h.status === 'FAILED' || h.status === 'STALE');
+    const summary = document.getElementById('seHealthSummary');
+    summary.textContent = !seHealth.length ? '' : bad.length
+      ? `— ${bad.map(h => `${h.source}: ${h.status}`).join(', ')}`
+      : `— ${seHealth.length} source${seHealth.length !== 1 ? 's' : ''} OK`;
+    summary.className = 'se-health-summary ' + (bad.length ? 'health-failed' : 'health-ok');
+
+    const frag = document.createDocumentFragment();
+    for (const h of seHealth) {
+      const tr = document.createElement('tr');
+      const statusCls = h.status === 'OK' ? 'health-ok' : h.status === 'STALE' ? 'health-stale' :
+                        h.status === 'FAILED' ? 'health-failed' : 'health-disabled';
+      const reasons = Object.entries(h.rejectReasons || {}).map(([why, n]) => `${n} ${why}`).join('; ');
+      const details = h.error
+        ? `<span class="health-failed">${esc(h.error)}${h.status === 'STALE' ? ' — showing the last good copy' : ''}</span>`
+        : esc(reasons ? `Rejected: ${reasons}` : '');
+      tr.innerHTML =
+        `<td>${esc(h.source)}</td>
+         <td style="font-size:10px">${h.lastRefresh ? esc(ageFromMs(h.lastRefresh)) + ' ago' : 'Never'}</td>
+         <td>${h.parsed || 0}</td>
+         <td>${h.accepted || 0}</td>
+         <td>${h.rejected || 0}</td>
+         <td>${h.merged || 0}</td>
+         <td class="${statusCls}">${esc(h.status || 'UNKNOWN')}</td>
+         <td style="font-size:10px;white-space:normal">${details}</td>`;
+      frag.appendChild(tr);
+    }
+    const tbody = document.getElementById('seHealthBody');
+    tbody.textContent = '';
+    tbody.appendChild(frag);
   }
 
   // --- SE Event Detail Popup ---
@@ -3908,15 +4023,16 @@
          <span class="sep-close" id="btnSePopupClose">&#x2715;</span>
        </div>
        <div class="sep-title">${esc(ev.title)}</div>
-       ${row('Dates', [ev.startDate, ev.endDate].filter(Boolean).join(' – '))}
+       ${row('Dates', esc([seDateText(ev.startDate, ev.startIso), seDateText(ev.endDate, ev.endIso)].filter(Boolean).join(' – ')) + (ev.dateWarning ? ` <span class="se-date-approx">(${esc(ev.dateWarning)})</span>` : ''))}
        ${row('Time', [ev.startTimeUtc, ev.endTimeUtc].filter(Boolean).join(' – '))}
        ${row('Location', esc(loc))}
-       ${row('Entity', esc(ev.entity || ''))}
+       ${row('Entity', ev.entity && ev.entity !== loc ? esc(ev.entity) : '')}
        ${row('Freq/Band', esc(freq))}
        ${row('QSL/Cert', esc(qsl))}
        ${row('Website', web)}
-       ${row('Source', esc(ev.source))}
-       ${ev.description ? `<div class="sep-desc">${esc(ev.description)}</div>` : ''}`;
+       ${row('Source', esc(seSourceNames(ev).join(', ')))}
+       ${ev.description ? `<div class="sep-desc">${esc(ev.description)}</div>` : ''}
+       ${(ev.supplemental || []).map(x => `<div class="sep-supp"><b>${esc(x.source)}:</b> ${esc(x.text)}</div>`).join('')}`;
 
     sePopup.style.display = 'block';
 
@@ -3950,12 +4066,21 @@
     if (ev) showSeEventPopup(ev, tr);
   });
 
+  document.getElementById('seHeardBody').addEventListener('click', e => {
+    if (e.target.classList.contains('qrz-link') || e.target.closest('.qrz-link')) return;
+    const tr = e.target.closest('tr[data-eventid]');
+    const ev = tr && specialEvents.find(x => x.eventId === tr.dataset.eventid);
+    if (ev) showSeEventPopup(ev, tr);
+  });
+
+  document.getElementById('seWrapper').addEventListener('click', toggleSectionFromHeaderClick);
+
   async function loadInitialSpecialEvents() {
     try {
       const r = await fetch('/api/special-events');
       if (!r.ok) return;
       const data = await r.json();
-      if (data.events && data.events.length) handleSeRefresh(data);
+      if ((data.events && data.events.length) || (data.health && data.health.length)) handleSeRefresh(data);
     } catch (_) {}
   }
 
@@ -4261,18 +4386,20 @@
     saveFavorites(favs);
   }
 
+  // Section header collapse/expand (Active Nets and Special Events). Returns true when handled.
+  function toggleSectionFromHeaderClick(e) {
+    const hdr = e.target.closest('.nets-section-hdr');
+    if (!hdr) return false;
+    const body = document.getElementById(hdr.dataset.section);
+    if (body) body.classList.toggle('collapsed');
+    const toggle = hdr.querySelector('.nets-toggle');
+    if (toggle) toggle.textContent = body && body.classList.contains('collapsed') ? '▶' : '▼';
+    return true;
+  }
+
   // Delegated click handler for the entire netsWrapper
   document.getElementById('netsWrapper').addEventListener('click', e => {
-    // Section header collapse/expand
-    const hdr = e.target.closest('.nets-section-hdr');
-    if (hdr) {
-      const bodyId = hdr.dataset.section;
-      const body   = document.getElementById(bodyId);
-      if (body) body.classList.toggle('collapsed');
-      const toggle = hdr.querySelector('.nets-toggle');
-      if (toggle) toggle.textContent = body && body.classList.contains('collapsed') ? '▶' : '▼';
-      return;
-    }
+    if (toggleSectionFromHeaderClick(e)) return;
 
     // Favorite star toggle
     const star = e.target.closest('.net-fav-star[data-netid]');
@@ -4367,6 +4494,7 @@
     'rbn-telnet':          { label: 'RBN',      badgeCls: 'rbn',  hasHost: true,  hasUrl: false },
     'special-events-html': { label: 'Spec Evt', badgeCls: 'se',   hasHost: false, hasUrl: true  },
     '425dx-se':            { label: '425DX SE', badgeCls: 'se',   hasHost: false, hasUrl: true  },
+    'va3rj-se':            { label: 'VA3RJ SE', badgeCls: 'se',   hasHost: false, hasUrl: true  },
   };
 
   function renderSourceList() {
@@ -4706,7 +4834,7 @@
       }
     });
   }
-  ['spotsBody','potaBody','sotaBody','rbnBody','coloniesBody','fdBody','seBody','searchBody'].forEach(addTableQrzListener);
+  ['spotsBody','potaBody','sotaBody','rbnBody','coloniesBody','fdBody','seBody','seHeardBody','searchBody'].forEach(addTableQrzListener);
 
   // Ad hoc QRZ lookup inputs
   [

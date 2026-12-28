@@ -52,7 +52,7 @@ Each source type must have its own parser:
 * POTA API parser
 * SOTA API parser
 * RBN telnet parser
-* Special Events: separate parsers per source (ARRL HTML, VA3RJ HTML, 425 DX HTML)
+* Special Events: separate parsers per source (ARRL HTML, VA3RJ HTML, 425 DX HTML), all run by one shared source runner
 
 Do not fix one source by breaking another. Test each source independently.
 
@@ -202,39 +202,7 @@ RBN spots are not shown in Live Spots. Useful for propagation analysis.
 
 ## Normalized Special Event
 
-All Special Events sources normalize to this shape:
-
-```json
-{
-  "eventId": "",
-  "source": "",
-  "sourceUrl": "",
-  "title": "",
-  "callSign": "",
-  "callSigns": [],
-  "startDate": "",
-  "endDate": "",
-  "startTimeUtc": "",
-  "endTimeUtc": "",
-  "city": "",
-  "state": "",
-  "locationText": "",
-  "entity": "",
-  "frequencies": [],
-  "bands": [],
-  "modes": [],
-  "qslInfo": "",
-  "certificateInfo": "",
-  "website": "",
-  "description": "",
-  "confidence": 1.0,
-  "tags": [],
-  "rawText": "",
-  "lastUpdated": 0
-}
-```
-
-`callSigns[]` must always be an array (some events have multiple callsigns). `confidence` represents how certain we are that this is a true special-event station. `rawText` is preserved for troubleshooting.
+See **Special Events Tab → Normalized Event Object** (single definition, kept there).
 
 ---
 
@@ -244,7 +212,7 @@ All Special Events sources normalize to this shape:
 Likely duplicate: same DX Call + same Spotter + frequency within 0.5 kHz + time within 10 minutes. On match: merge `sources[]`, preserve `rawLines[]`, show one row. POTA, SOTA, and RBN are never deduplicated against cluster data.
 
 ## Special Events
-Merge events from different sources when callsign and date range match. When merging: keep all source URLs, use the highest confidence value, combine frequencies. Prefer ARRL for U.S. event details; prefer VA3RJ or 425 DX for international event details. Never show the same callsign/event twice.
+Two records are the same event when the **callsign matches and the date ranges overlap** (a record with no usable dates matches any range). The highest-confidence record wins and keeps its own details; each lower-confidence duplicate is folded in: its source name goes into `sources[]`, its URL into `sourceUrls[]`, frequencies/bands/callSigns are unioned, blank fields (website, QSL, dates) are filled, and its description is kept as a `supplemental[]` note shown in the detail popup. Same callsign on non-overlapping dates (e.g. a club's monthly K3S activations) stays as separate events. Never show the same callsign/event twice.
 
 ---
 
@@ -450,17 +418,35 @@ Combines scheduled special-event data from multiple sources with live spot feeds
 |---|---|---|---|
 | 1 | Manual / built-in | 1.00 | Known recurring events (13 Colonies callsigns, etc.). |
 | 2 | ARRL Special Events | 0.95 | U.S. primary. Multi-page; slow — see performance note. |
-| 3 | VA3RJ DX Calendar | 0.90 | International. Not yet implemented. |
+| 3 | VA3RJ DX Calendar | 0.90 | International. `https://www.qsl.net/va3rj/dx_cal.html` (0.80 when classified by callsign shape only). |
 | 4 | 425 DX News Calendar | 0.85 | Supplemental international. Filter for SE language. |
 | 5 | 1x1 Callsign DB | 0.75 | Validation only. Non-fatal if unavailable. |
 
 When the same callsign+date appears in multiple sources, the higher-confidence source wins. Lower-confidence source kept as a supplemental note only. Show events with confidence ≥ 0.75.
 
-### 425 DX Classification
+### Special-Event Classification (425 DX and VA3RJ)
 
-Not every 425 DX item is a special event. Treat as likely SE if text contains: special callsign, special event, anniversary, celebrating, commemorating, award, SES, or QSL/certificate language tied to an event.
+Both calendars mix DXpeditions with special events. Only special events are kept. One shared keyword list (`SE_KEYWORDS` in server.js, tested by `hasSeLanguage()`): special event, special call, anniversary, celebrat, commemorat, award, SES, certificate, centenary, birthday, jubilee, memorial, years of, `[C]`.
 
-425 DX entries parsed from `<code>` blocks: format is `"ENTITY - description with callsigns"`. No `<strong>` tags exist in data rows. Callsigns extracted by regex from description text. "active as CALL" pattern preferred for identifying the special callsign.
+VA3RJ additionally accepts a row at confidence 0.80 when the callsign itself is obviously special (3+ consecutive digits, 7+ characters, or a US 1x1).
+
+Callsigns printed as placeholders (`VU4x`, `PI75xx`) are rejected — they can never match a live spot (`normalizeAnnouncedCall()`).
+
+### 425 DX Parsing
+
+Each calendar row is `<td>period</td><td><p><b>HEADLINE</b></p><code>ENTITY - description</code></td>`.
+
+* **Callsigns come from the HEADLINE** (`DA100LH, DL100LH, DK100LH: special callsigns`), the text before the colon split on commas / "and". Do NOT pull callsigns out of the description — it also names operators and QSL managers, and the old approach made the QSL manager the event callsign. Fallback when the headline has none: "active as CALL".
+* **One event per announced callsign**, so every call gets its own SE badge and can merge with VA3RJ.
+* **Period column** forms: `till 31/12`, `till 05/01 2027`, `26/12-01/01 2027`, `28/12`, `December`, `January 2027`, `till ??/01 2027`. A printed year belongs to the end date; years more than 2 away from now are typos (`2017`) and ignored. Month-only periods are flagged approximate. See `parse425Period()`.
+
+### VA3RJ Parsing
+
+One table (`summary="DX Calendar"`), one `<tr>` per callsign, six unclosed `<td>` cells: Call | DXCC (entity name is in the cell's `title`) | IOTA | Start `YYYY-MM-DD` | End `YYYY-MM-DD` (gray with `?` = approximate) | Comment. Dates carry real years. `[C]` in the comment = certificate. Title = comment text before "QSL"; QSL info = text from "QSL" on. Bands are read from ranges like `160-10m` in the comment (`bandsFromText()`).
+
+## Source Runner
+
+All SE source types share one runner: `SE_FETCHERS` maps source type → fetcher (`special-events-html` ARRL, `425dx-se`, `va3rj-se`). Each fetcher resolves to `{ events, parsed, rejectReasons }`. `pollSeSource` / `scheduleSeSourcePoll` / `startSeSource` handle polling, health, caching and broadcast for every type. To add a source: write a fetcher, add it to `SE_FETCHERS`, add the type to the client's source-type list and `DEFAULT_SOURCES` (bump `SOURCES_VER`).
 
 ## Normalized Event Object
 
@@ -491,9 +477,27 @@ Every source normalizes to this shape. New date-quality fields are required:
   "dateQuality": "Exact",
   "dateWarning": "",
   "sortStartUtc": "2026-08-29",
+  "startIso": "2026-08-29",
+  "endIso": "2026-08-30",
+  "entity": "",
+  "sourceUrl": "",
+  "sources": [],
+  "sourceUrls": [],
+  "supplemental": [],
   "lastUpdated": 0
 }
 ```
+
+`startDate` / `endDate` are display strings ("Mon D"). `startIso` / `endIso` (`YYYY-MM-DD`, `""` when unknown) are the real dates and are what status, sorting and merging use. `sources[]`, `sourceUrls[]` and `supplemental[]` (`{ source, text }`) are added by the merge step. `callSigns[]` is always an array.
+
+### Date Resolution (backend only)
+
+* ARRL: the year is in the `<h3>` span (`06/06/2026 | `); an end date earlier than the start crosses New Year.
+* VA3RJ: full ISO dates on the page.
+* 425 DX: year printed in the period column when it is not the current year.
+* No year available: `inferIsoRange()` picks the earliest occurrence that did not end more than 30 days ago (calendars list current and upcoming events).
+
+The browser never guesses years — it only compares `startIso` / `endIso` with now.
 
 ### Date Quality Values
 
@@ -504,15 +508,17 @@ Every source normalizes to this shape. New date-quality fields are required:
 | Unknown | No usable date |
 
 `sortStartUtc` rules:
-- If startDate known: `sortStartUtc` = parsed ISO date of startDate
-- If only endDate known: `sortStartUtc` = parsed ISO date of endDate (DateQuality = Partial)
+- If start known: `sortStartUtc` = `startIso`
+- If only end known: `sortStartUtc` = `endIso` (DateQuality = Partial)
 - If neither known: `sortStartUtc` = `"9999-12-31"` (DateQuality = Unknown)
+
+An Exact event can still carry a `dateWarning` ("End date is approximate"); the table shows a small amber ≈ with the warning as its tooltip.
 
 Never leave `sortStartUtc` null. Use `"9999-12-31"` as the far-future sentinel.
 
 ## Status Computation
 
-Computed client-side. Returns one of 7 status codes:
+Computed client-side from `startIso` / `endIso` (end date is inclusive through the end of that UTC day). Returns one of 7 status codes:
 
 | Status | Condition | UI Label | Color |
 |---|---|---|---|
@@ -524,8 +530,6 @@ Computed client-side. Returns one of 7 status codes:
 | active_unknown_end | has start, now ≥ start, no end | ACTIVE? | Amber |
 | date_unknown | neither date known | DATE UNKNOWN | Dark gray |
 
-Year inference: cross-year end dates bump end to next year. Events whose start is >6 months in the past roll to next year.
-
 ## Default Filter Behavior
 
 The default view ("Active + Upcoming") shows only high-confidence, clean records:
@@ -533,7 +537,7 @@ The default view ("Active + Upcoming") shows only high-confidence, clean records
 **Shown:** active, upcoming (exact dates, any confidence ≥ 0.85)  
 **Hidden:** expired, date_unknown, active_unknown_start, upcoming_unknown_end, active_unknown_end
 
-Uncertain-date records remain in the cache. They become visible when the user selects "All (incl. uncertain)" from the Status filter. They can also appear in a future "Heard Today" section if spotted live.
+Uncertain-date records remain in the cache. They become visible when the user selects "All (incl. uncertain)" from the Status filter. They also appear in Heard Today if spotted live.
 
 ## ARRL HTML Parsing
 
@@ -549,7 +553,7 @@ Pagination: detect total from "Results X to Y of N" header, fetch pages with 150
 
 ## Callsign Index
 
-After collecting and normalizing events from all sources, maintain a fast in-memory callsign lookup. Keyed by callsign, used to attach an **SE badge** to matching live spots.
+After collecting and normalizing events from all sources, maintain a fast in-memory callsign lookup. Keyed by callsign, used to attach an **SE badge** to matching live spots. The backend keeps its own index (`seCallIndex`, rebuilt on every merge) for Heard Today.
 
 **SE badge** (`<span class="se-event-badge">SE</span>`) appears inline with the callsign in the Live Spots table.
 
@@ -557,15 +561,38 @@ After collecting and normalizing events from all sources, maintain a fast in-mem
 
 Reuse existing DX Cluster, DX Summit, and RBN feeds. No separate connection for Special Events. Enrich spots on ingest if the callsign is in the SE callsign index.
 
+## Heard Today
+
+A section at the top of the tab listing special-event callsigns **spotted live in the last 24 hours** (rolling window, not the UTC calendar day — an evening operator would otherwise see an empty list right after 0000Z). Hidden entirely when nothing has been heard.
+
+* Tracked on the backend (`seHeard`, `noteSeHeard()`), so it survives page reloads; cleared when the server restarts.
+* Fed by DX Cluster, DX Summit and RBN spots. A spot counts when its callsign is in the callsign index **and** that event is on the air now (±1 day margin, or dates unknown). Suffixes are tolerated: `K3Y/3`, `9A44FF/P` match the base call.
+* The same spot relayed by a second source is one sighting, not two. Cluster history uses the spot's own time, not arrival time.
+* Spots that arrive before the event list has finished loading are re-checked after each merge (`rescanRecentSpotsForSe()`).
+* Columns: Last Heard (UTC + age; green when under 15 min), Callsign, Event, Freq, Band, Mode, Spotter, Spots, Bands Heard, Comment. Row click opens the event popup; callsign click does QRZ / dupe check.
+* WS message `se_heard` `{ heard }`, throttled to one every 3 s. Also included in `special_events_refresh`.
+
+## Source Health
+
+A collapsible section at the bottom of the tab, one row per SE source: Last Refresh, Entries Read, Events Accepted, Rejected, Merged Into Others, Status, Details (reject reasons, or the error).
+
+* Status: `OK`, `STALE` (last fetch failed, still showing the last good copy), `FAILED` (never loaded), `LOADING`.
+* Collapsed by default, but the header always shows a summary — green "3 sources OK" or red "425 DX News: FAILED" — so a broken source is visible without opening it.
+* A fetch that parses **zero entries** is treated as a failure ("page layout not recognized"), not as an empty calendar: the cached events are kept and the source is flagged.
+* "Entries Read" counts rows on the page; "Events Accepted" counts events (425 DX produces one event per callsign, so accepted can exceed entries minus rejected).
+
 ## Tab UI
 
-Single sortable table. Filters: Status (Active+Upcoming default; Active Only, Upcoming Only, Expired Only, All), State, Band, Freeform Search.
+Layout top to bottom: Refresh bar → Heard Today → main sortable table → Source Health.
+
+Filters: Status (Active+Upcoming default; Active Only, Upcoming Only, Expired Only, All), State, Band, Freeform Search (also matches source names and supplemental notes).
 
 Default sort: status group first (active < upcoming), then by `sortStartUtc` ascending (date order within group).
 
+Dates show the year when it is not the current year ("Jan 10, 2027").
 Missing start dates display as **Unknown** (italic, muted). Missing end dates display as **Unknown**.  
 Partial/Unknown date quality shown as a small badge on the Start cell.  
-Source column is sortable.
+Source column is sortable; an event listed by several sources shows the winning source plus "+1" (tooltip names the others).
 
 Manual Refresh button (throttled — 60 s minimum between manual refreshes).
 
@@ -575,7 +602,7 @@ If any source fails, continue with cached data. Never crash the dashboard becaus
 
 ## API Endpoints
 
-- `GET /api/special-events` — returns cached `{ events, lastRefresh }`
+- `GET /api/special-events` — returns cached `{ events, lastRefresh, health, heard }` (same payload as WS `special_events_refresh`)
 - `POST /api/special-events/refresh` — triggers a fresh fetch (throttled 60 s); returns `{ status: 'refreshing' }` or 429
 
 ## Search All
@@ -689,7 +716,7 @@ All items below are implemented in the working prototype:
 19. Search All and QRZ lookup inputs visually distinct (blue vs amber themes with ✕ clear buttons).
 20. 6m, 2m, and 70cm band/sub-band detection.
 21. Source-aware connection status (Gray/Yellow/Green/Orange/Red); errored source names shown in badge.
-22. Special Events tab: ARRL HTML polling + 425 DX News polling, 7-status classification with date-quality tracking, partial/unknown dates displayed as "Unknown" (never as normal upcoming/active), sortable table with Source column, SE badge in Live Spots, Search All integration, QRZ click support, manual Refresh button (throttled), cached events sent to new WS clients on connect. SE tab shows loading source name(s) while fetching; "Connect to load special events." when idle and empty.
+22. Special Events tab: ARRL HTML polling + 425 DX News polling + VA3RJ DX Calendar polling, cross-source merge by callsign + overlapping dates, Heard Today section, Source Health section, exact dates resolved on the backend, 7-status classification with date-quality tracking, partial/unknown dates displayed as "Unknown" (never as normal upcoming/active), sortable table with Source column, SE badge in Live Spots, Search All integration, QRZ click support, manual Refresh button (throttled), cached events sent to new WS clients on connect. SE tab shows loading source name(s) while fetching; "Connect to load special events." when idle and empty.
 23. Drag-and-drop tab reordering: tabs draggable directly in the tab bar; order persisted in localStorage; tab bar rebuilt dynamically on startup and after each drop.
 24. Propagation metrics: SSN, SFI, A-index, Kp, X-Ray from HamQSL XML (polled every 15 min). Inline in clock bar. Severity color classes. Per-metric hover tooltips with operator-friendly explanations and current value.
 25. Special Events rows are clickable: clicking a row opens a detail popup with full event info (dates, location, frequencies, QSL, website, description). Popup closes on outside click or ✕. Links and QRZ callsigns are excluded from popup trigger.
@@ -725,11 +752,7 @@ Tab ID: `nets`. Label: `Active Nets`. Participates in custom tab ordering.
 
 Items not yet implemented:
 
-* VA3RJ DX Calendar source and parser.
 * 1x1 callsign DB validation adapter (non-fatal if impractical).
-* Multi-source SE deduplication (ARRL vs 425DX by callsign+date).
-* Special Events tab: Heard Today section (SE callsigns spotted live today).
-* Special Events tab: Source Health section (per-source parse/accept/reject counts).
 * HRD worked status integrated into Special Events tab.
 * Active Nets: ARRL Net Directory integration.
 * Active Nets: HRD check-in history lookup for net-control callsigns.
