@@ -30,6 +30,7 @@ const HTTP_TIMEOUT_MS    = 15000;
 const HTTP_MAX_REDIRECTS = 5;
 const HTTP_MAX_BYTES     = 10 * 1024 * 1024;
 const HTTP_USER_AGENT    = 'Mozilla/5.0 (compatible; DXSpots/1.0)';
+const JSON_BODY_LIMIT    = '512kb';   // fits the largest allowed favorites list (200 x 6 fields x 200 chars)
 
 // Telnet sources (DX cluster, RBN)
 const LOGIN_PROMPT_WAIT_MS       = 3000;       // no login prompt by then: send the callsign anyway
@@ -39,6 +40,25 @@ const RBN_IDLE_TIMEOUT_MS        = 30000;      // RBN is never silent this long 
 const RBN_SKIMMER_FIRST_QUERY_MS = 2000;
 const RBN_SKIMMER_REQUERY_MS     = HOUR_MS;
 const RBN_SKIMMER_REPLY_WAIT_MS  = 10000;
+const TELNET_KEEPALIVE_MS        = 60000;      // TCP keepalive probes notice a link that died silently
+const CLUSTER_IDLE_TIMEOUT_MS    = 10 * 60 * 1000;   // a cluster silent this long is treated as lost
+const CLUSTER_FIRST_SPOT_WAIT_MS = 2 * 60 * 1000;    // logged in this long with no readable spot = not working
+const TELNET_RECONNECT_MIN_MS    = 60000;      // clusters refuse a second login with the same call for a while
+const TELNET_RECONNECT_MAX_MS    = 10 * 60 * 1000;
+const TELNET_STABLE_LOGIN_MS     = 10 * 60 * 1000;   // a login that lasted this long resets the reconnect delay
+const TELNET_MAX_BUFFER_CHARS    = 64 * 1024;  // text with no line end beyond this is dropped
+const TELNET_LINE_MAX_CHARS      = 1000;       // longer lines are cut before they are shown or parsed
+
+// Spot lines and values. A line longer than this (after collapsing runs of spaces) is not a spot.
+const SPOT_LINE_MAX_CHARS     = 300;
+const SPOT_FREQ_MIN_KHZ       = 100;
+const SPOT_FREQ_MAX_KHZ       = 1300000;       // up to the 23 cm band
+const SPOT_FUTURE_LEEWAY_MS   = 15 * 60 * 1000;   // a spotter's clock may run this far ahead of ours
+const SPOTS_BACKLOG_MAX       = 1000;          // recent spots replayed to a browser that (re)connects
+
+// Background fetches (solar, news, contests, skimmer list, nets): after a FAILED fetch try again
+// after these delays, then fall back to the normal interval. Never faster: sites ask not to be hammered.
+const FETCH_RETRY_DELAYS_MS = [1, 2, 5, 10].map(min => min * 60 * 1000);
 
 // Limits on source definitions accepted from the browser
 const MAX_SOURCES               = 40;
@@ -50,6 +70,7 @@ const SE_DEFAULT_POLL_SECONDS   = 6 * 60 * 60;
 const SE_MAX_PAGES_LIMIT        = 20;
 const SE_MANUAL_REFRESH_MIN_MS  = 60000;
 const SE_HEARD_BROADCAST_MS     = 3000;        // Heard Today updates are batched this long
+const SE_START_ONLY_MAX_AGE_MS  = 183 * DAY_MS; // a year-less start date older than this is next year's
 const HOSTNAME_RE = /^[A-Za-z0-9]([A-Za-z0-9.\-]{0,251}[A-Za-z0-9])?$/;
 const CALLSIGN_RE = /^[A-Z0-9][A-Z0-9\/\-]{1,19}$/;
 
@@ -243,31 +264,70 @@ function buildSpot(freq, call, date, time, comment, spotter, raw) {
   };
 }
 
-function tryParseSpot(line) {
+// Month abbreviation in any case -> month index, or undefined
+const monthIndex = mon => MONTH_IDX[String(mon || '').charAt(0).toUpperCase() + String(mon || '').slice(1, 3).toLowerCase()];
+
+// "DD" + "Mon" with no year -> "DD-Mon-YYYY", picking the year that puts the date nearest to now
+// (on 1 Jan a "31 Dec" spot is from last year). '' when the day or month is not real.
+function dateWithNearestYear(day, mon, now = Date.now()) {
+  const mo = monthIndex(mon), d = parseInt(day, 10);
+  if (mo === undefined || !(d >= 1 && d <= 31)) return '';
+  const y = new Date(now).getUTCFullYear();
+  const year = [y - 1, y, y + 1].reduce((best, yr) =>
+    Math.abs(Date.UTC(yr, mo, d) - now) < Math.abs(Date.UTC(best, mo, d) - now) ? yr : best, y);
+  return `${String(d).padStart(2, '0')}-${MONTH_ABBR[mo]}-${year}`;
+}
+
+// A spot is only accepted when its values are believable: frequency within the ham bands we can
+// show, a real time of day, a real date (when one is given) and callsigns that look like callsigns.
+const SPOTTER_SUFFIX_RE = /-[#@]\d*$/;   // RBN / DX Summit skimmer marks: "OH2BH-#", "K9OB-@"
+function spotLooksReal(spot) {
+  const f = Number(spot.freq);
+  if (!(f >= SPOT_FREQ_MIN_KHZ && f <= SPOT_FREQ_MAX_KHZ)) return false;
+  const t = /^(\d{2})(\d{2})Z$/.exec(spot.time);
+  if (!t || Number(t[1]) > 23 || Number(t[2]) > 59) return false;
+  if (spot.date) {
+    const d = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(spot.date);
+    if (!d || monthIndex(d[2]) === undefined || !(Number(d[1]) >= 1 && Number(d[1]) <= 31)) return false;
+  }
+  if (!CALLSIGN_RE.test(spot.call.toUpperCase())) return false;
+  return CALLSIGN_RE.test(spot.spotter.toUpperCase().replace(SPOTTER_SUFFIX_RE, ''));
+}
+
+function tryParseSpot(rawLine) {
+  // Shorten runs of spaces and refuse over-long lines BEFORE the regexes: a line padded with
+  // thousands of spaces made them backtrack for minutes and froze the server. Runs become two
+  // spaces, not one: a cluster line with no comment needs two separators between call and time.
+  const line = String(rawLine).replace(/[ \t]{3,}/g, '  ').replace(/\t/g, ' ').trim();
+  if (line.length > SPOT_LINE_MAX_CHARS) return null;
+  const raw = rawLine.length <= SPOT_LINE_MAX_CHARS ? rawLine : line;
+  let spot = null;
   let m = RE_LIVE.exec(line);
   if (m) {
     const [, spotter, freq, call, comment, time, day, mon] = m;
-    const date = (day && mon) ? `${day.padStart(2,'0')}-${mon}-${new Date().getUTCFullYear()}` : '';
-    return buildSpot(freq, call, date, time, comment, spotter, line);
-  }
-  m = RE_HIST.exec(line) || RE_HIST_ALT.exec(line);
-  if (m) {
+    const date = (day && mon) ? dateWithNearestYear(day, mon) : '';
+    if (day && mon && !date) return null;
+    spot = buildSpot(freq, call, date, time, comment, spotter, raw);
+  } else if ((m = RE_HIST.exec(line) || RE_HIST_ALT.exec(line))) {
     const [, freq, call, date, time, comment, spotter] = m;
-    return buildSpot(freq, call, date, time, comment, spotter, line);
-  }
-  m = RE_DXSUMMIT.exec(line);
-  if (m) {
+    spot = buildSpot(freq, call, date, time, comment, spotter, raw);
+  } else if ((m = RE_DXSUMMIT.exec(line))) {
     const [, spotter, freq, call, comment, time, day, mon] = m;
-    const date = `${day.padStart(2, '0')}-${mon}-${new Date().getUTCFullYear()}`;
-    return buildSpot(freq, call, date, time + 'Z', comment.trim(), spotter, line);
+    const date = dateWithNearestYear(day, mon);
+    if (!date) return null;
+    spot = buildSpot(freq, call, date, time + 'Z', comment.trim(), spotter, raw);
   }
-  return null;
+  return spot && spotLooksReal(spot) ? spot : null;
 }
 
 // --- Multi-source state ---
 
 // sourceStates: name -> { type, config, socket?, buffer?, loginTimer?, pollTimer?, status }
 const sourceStates = new Map();
+
+// Latest spot list of each running JSON-API source (POTA): src -> { message, spots }. Each source
+// keeps its own list and browsers get the union, so two POTA sources never overwrite each other.
+const jsonSpotLists = new Map();
 
 // recentSpots: dedupeKey -> spot (for cross-source dedup within DEDUP_WINDOW_MS)
 const recentSpots = new Map();
@@ -323,7 +383,9 @@ function inferIsoRange(startDate, endDate, now = Date.now()) {
       if (e < s) e = at(ep, year + 1);          // range crosses New Year
       if (e >= cutoff) return { startIso: isoOf(s), endIso: isoOf(e) };
     } else if (sp) {
-      if (at(sp, year) >= cutoff) return { startIso: isoOf(at(sp, year)), endIso: '' };
+      // Start only: an event that began in the last few months may still be running, so it stays
+      // in its own year; only a start more than SE_START_ONLY_MAX_AGE_MS ago means next year's.
+      if (at(sp, year) >= now - SE_START_ONLY_MAX_AGE_MS) return { startIso: isoOf(at(sp, year)), endIso: '' };
     } else if (ep) {
       if (at(ep, year) >= cutoff) return { startIso: '', endIso: isoOf(at(ep, year)) };
     }
@@ -463,14 +525,25 @@ function findLiveSpecialEvent(call, now = Date.now()) {
   }) || null;
 }
 
-// "1234Z" spot time -> epoch ms (today UTC, or yesterday if that would be in the future)
-function spotTimeMs(timeStr, now = Date.now()) {
+// The time a spot was heard, epoch ms, from its "1234Z" time and (when the source gives one) its
+// "07-Jan-2027" date. Never in the future. With no date: the latest of yesterday / today / tomorrow
+// at that time that is not more than SPOT_FUTURE_LEEWAY_MS ahead (a spotter's clock running a few
+// minutes fast just before midnight means "now", not "almost a day ago"). Unreadable -> now.
+function spotTimeMs(timeStr, now = Date.now(), dateStr = '') {
   const m = /^(\d{2})(\d{2})/.exec(String(timeStr || ''));
   if (!m) return now;
+  const hh = parseInt(m[1], 10), mm = parseInt(m[2], 10);
+  if (hh > 23 || mm > 59) return now;
+  const dm = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(String(dateStr || ''));
+  if (dm && monthIndex(dm[2]) !== undefined) {
+    const t = Date.UTC(Number(dm[3]), monthIndex(dm[2]), Number(dm[1]), hh, mm);
+    if (t <= now + SPOT_FUTURE_LEEWAY_MS) return Math.min(t, now);
+    // a dated spot far in the future has a wrong date: fall back to the time of day alone
+  }
   const d = new Date(now);
-  let t = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), parseInt(m[1], 10), parseInt(m[2], 10));
-  if (t > now + 10 * 60 * 1000) t -= DAY_MS;
-  return t;
+  const today = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), hh, mm);
+  const t = [today + DAY_MS, today, today - DAY_MS].find(c => c <= now + SPOT_FUTURE_LEEWAY_MS);
+  return Math.min(t, now);
 }
 
 function seHeardList() {
@@ -533,9 +606,12 @@ setInterval(() => {
   }
 }, DEDUP_PURGE_MS);
 
+// The spotter goes into the key without station marks, so the same spot relayed by a cluster
+// ("OH2BH") and DX Summit ("OH2BH-@") merges: "-#" / "-@" skimmer marks and "-N" SSIDs are dropped.
 function makeDedupeKey(call, spotter, freq) {
   const bucket = Math.round(parseFloat(freq) / 0.5) * 0.5;
-  return `${call.toUpperCase()}:${spotter.toUpperCase()}:${bucket}`;
+  const spotterBase = spotter.toUpperCase().replace(SPOTTER_SUFFIX_RE, '').replace(/-\d{1,2}$/, '');
+  return `${call.toUpperCase()}:${spotterBase}:${bucket}`;
 }
 
 // --- WebSocket broadcast ---
@@ -581,15 +657,26 @@ function handleRawSpot(rawLine, sourceName) {
     sources:     [sourceName],
     rawLines:    [rawLine.trim()],
     _receivedAt: now,
-    _heardAt:    spotTimeMs(parsed.time, now),
+    _heardAt:    spotTimeMs(parsed.time, now, parsed.date),
   };
   // Heard Today: one sighting per spot (the same spot relayed by a second source is not counted again)
   spot._seNoted = noteSeHeard({ ...parsed, source: sourceName, heardAt: spot._heardAt });
   recentSpots.set(key, spot);
 
-  const { _receivedAt, _heardAt, _seNoted, ...publicSpot } = spot;
-  broadcast({ type: 'spot', data: publicSpot });
+  broadcast({ type: 'spot', data: publicSpotOf(spot) });
   return 'new';
+}
+
+// A spot as the browser receives it ('spot' messages and the reconnect backlog): internal fields
+// left out; heardAt = the spot's own UTC time (epoch ms), so an old history spot does not look new.
+function publicSpotOf(spot) {
+  const { _receivedAt, _heardAt, _seNoted, ...publicSpot } = spot;
+  return { ...publicSpot, heardAt: _heardAt };
+}
+
+// The most recent spots, oldest first, for a browser that has just (re)connected
+function spotsBacklog() {
+  return [...recentSpots.values()].sort((a, b) => a.id - b.id).slice(-SPOTS_BACKLOG_MAX).map(publicSpotOf);
 }
 
 // --- Composite status ---
@@ -601,11 +688,18 @@ function getCompositeStatus() {
 
   const connected = [];
   const errored   = [];
+  const details   = {};   // name -> plain-text reason, for errored sources that have one
+  const running   = [];   // sources that are working or starting (an errored one can be started again)
   let hasLive = false, hasError = false, hasConnecting = false;
 
   for (const [name, src] of sourceStates) {
-    if (src.status === 'live')                                              { hasLive = true; connected.push(name); }
-    if (src.status === 'error')                                             { hasError = true; errored.push(name); }
+    // A cluster that is logged in but sends nothing readable (src.warning) is not healthy
+    const failing = src.status === 'error' || (src.status === 'live' && !!src.warning);
+    if (src.status === 'live' && !failing)                                  { hasLive = true; connected.push(name); }
+    if (failing) {
+      hasError = true; errored.push(name);
+      if (src.detail || src.warning) details[name] = src.detail || src.warning;
+    } else running.push(name);
     if (['connecting', 'logging_in', 'polling'].includes(src.status))        hasConnecting = true;
   }
 
@@ -616,7 +710,7 @@ function getCompositeStatus() {
   else if (hasConnecting)        status = 'connecting';
   else                           status = 'disconnected';
 
-  return { status, connected, errored, running: [...sourceStates.keys()] };
+  return { status, connected, errored, details, running };
 }
 
 function broadcastCompositeStatus() {
@@ -627,11 +721,13 @@ function broadcastCompositeStatus() {
 
 // Release everything a running source holds (timers, socket). Safe to call more than once.
 function stopSource(src) {
-  for (const timer of ['loginTimer', 'skimmerTimeout', 'pollTimer']) {
+  for (const timer of ['loginTimer', 'settleTimer', 'firstSpotTimer', 'skimmerFirstTimer', 'skimmerTimeout',
+                       'pollTimer', 'reconnectTimer']) {
     if (src[timer]) { clearTimeout(src[timer]); src[timer] = null; }
   }
   if (src.skimmerInterval) { clearInterval(src.skimmerInterval); src.skimmerInterval = null; }
   if (src.socket)          { src.socket.destroy(); src.socket = null; }
+  jsonSpotLists.delete(src);   // a stopped POTA source's spots are no longer part of the list
 }
 
 function stopAllSources() {
@@ -647,52 +743,119 @@ const isCurrentSource = src => sourceStates.get(src.config.name) === src;
 
 // --- Telnet connections (shared by DX Cluster and RBN) ---
 
-function markSourceDown(src) {
+// What a telnet source is, in plain words for messages
+const telnetNoun = src => (src.type === 'rbn-telnet' ? 'the RBN server' : 'the cluster');
+const capitalize = s => s.charAt(0).toUpperCase() + s.slice(1);
+const formatDelay = ms => (ms < 2 * 60 * 1000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
+const sayTo = (srcName, line) => broadcast({ type: 'console', data: { line, parsed: false, source: srcName } });
+
+// The link to a telnet source was lost (closed, failed or silent too long). Say which source and
+// why, show it as an error, and connect again after a delay: TELNET_RECONNECT_MIN_MS at first
+// (clusters refuse a second login with the same callsign for a while), doubling on each failure
+// up to TELNET_RECONNECT_MAX_MS, back to the minimum after a login that lasted. A source the user
+// stopped or restarted is no longer current, so it never reconnects.
+function telnetLost(src, reason) {
+  if (!isCurrentSource(src)) return;
   stopSource(src);
-  src.status = 'error';
+  const lasted = src.liveSince && Date.now() - src.liveSince >= TELNET_STABLE_LOGIN_MS;
+  const delay  = (lasted || !src.retryDelayMs) ? TELNET_RECONNECT_MIN_MS : src.retryDelayMs;
+  src.retryDelayMs = Math.min(delay * 2, TELNET_RECONNECT_MAX_MS);
+  Object.assign(src, { status: 'error', liveSince: 0, warning: '',
+                       detail: `${reason} Trying again in ${formatDelay(delay)}.` });
+  sayTo('', `${src.config.name}: ${src.detail}`);
   broadcastCompositeStatus();
+  src.reconnectTimer = setTimeout(() => {
+    src.reconnectTimer = null;
+    if (!isCurrentSource(src)) return;
+    sayTo('', `${src.config.name}: connecting again to ${src.config.host}:${src.config.port}…`);
+    openTelnetSocket(src);
+    broadcastCompositeStatus();
+  }, delay);
 }
 
-// Open the TCP connection for a telnet-style source and wire the handlers both kinds share.
+const LOGIN_PROMPT_RE = /login:|call\s*sign:|please enter your call/i;
+
+// Send the login callsign: once per connection, however many prompts (or the no-prompt fallback) ask
+function sendLoginCallsign(src) {
+  if (src.callsignSent || !src.socket) return false;
+  src.socket.write(src.callsign + '\r\n');
+  src.callsignSent = true;
+  return true;
+}
+
+// Add a chunk to a telnet source's buffer and return the complete lines in it (telnet and ANSI
+// codes removed, trimmed, empty lines dropped). A line ends at \n, \r\n or a lone \r. Text with no
+// line end longer than TELNET_MAX_BUFFER_CHARS is thrown away: a feed that never ends a line must
+// not grow memory without limit (it once froze the server at 2 GB).
+function takeTelnetLines(src, chunk) {
+  src.buffer += stripTelnetIAC(chunk).toString('latin1');
+  const parts = src.buffer.split(/\r\n|\r|\n/);
+  src.buffer = parts.pop();
+  // A login prompt ("login: ") has no line end: hand it on as a line so it is answered at once,
+  // instead of after LOGIN_PROMPT_WAIT_MS (and then a second time when the next line arrives).
+  if (src.status === 'logging_in' && !src.callsignSent && LOGIN_PROMPT_RE.test(src.buffer)) {
+    parts.push(src.buffer);
+    src.buffer = '';
+  }
+  if (src.buffer.length > TELNET_MAX_BUFFER_CHARS) {
+    // Said once per connection: a feed that does this usually keeps doing it
+    if (!src.overflowNoted) sayTo(src.config.name, `Ignoring data that has no line ends — ${telnetNoun(src)} is not sending normal text lines.`);
+    src.overflowNoted = true;
+    src.buffer = '';
+  }
+  return parts.map(l => stripAnsi(l.slice(0, TELNET_LINE_MAX_CHARS)).trim()).filter(Boolean);
+}
+
+// Open (or re-open) the TCP connection for a telnet-style source and wire the handlers both kinds
+// share. The handlers are kept on the source so an automatic reconnect uses the same ones.
 //   onData(srcName, chunk)  incoming bytes
 //   onConnected()           optional, TCP connect succeeded
 //   onNoPrompt(sock)        no login prompt arrived within LOGIN_PROMPT_WAIT_MS
-//   idleTimeoutMs           optional, drop the link after this much silence
-function openTelnetSocket(src, { onData, onConnected, onNoPrompt, idleTimeoutMs = 0 }) {
+//   idleTimeoutMs           drop the link (and reconnect) after this much silence
+function openTelnetSocket(src, handlers = src.telnetHandlers) {
+  src.telnetHandlers = handlers;
+  const { onData, onConnected, onNoPrompt, idleTimeoutMs } = handlers;
   const srcName = src.config.name;
+  Object.assign(src, { status: 'connecting', buffer: '', detail: '', warning: '', callsignSent: false, overflowNoted: false });
   const sock = net.createConnection({ host: src.config.host, port: src.config.port }, () => {
-    if (!isCurrentSource(src)) return;
+    if (!mine()) return;
     src.status = 'logging_in';
     if (onConnected) onConnected();
     src.loginTimer = setTimeout(() => {
       src.loginTimer = null;
-      if (isCurrentSource(src) && src.status === 'logging_in') onNoPrompt(sock);
+      if (mine() && src.status === 'logging_in') onNoPrompt(sock);
     }, LOGIN_PROMPT_WAIT_MS);
   });
+  // Events of an earlier socket of the same source (before a reconnect or restart) are ignored
+  const mine = () => isCurrentSource(src) && src.socket === sock;
 
-  if (idleTimeoutMs) {
-    sock.setTimeout(idleTimeoutMs);
-    sock.on('timeout', () => {
-      if (isCurrentSource(src)) broadcast({ type: 'console', data: { line: 'Connection timed out', parsed: false, source: srcName } });
-      sock.destroy();
-    });
-  }
-  sock.on('data', (chunk) => { if (isCurrentSource(src)) onData(srcName, chunk); });
-  sock.on('error', (err) => {
-    if (!isCurrentSource(src)) return;
-    broadcast({ type: 'error', data: { message: `${srcName}: ${err.message}` } });
-    markSourceDown(src);
+  sock.setKeepAlive(true, TELNET_KEEPALIVE_MS);
+  sock.setTimeout(idleTimeoutMs);
+  sock.on('timeout', () => {
+    if (mine()) telnetLost(src, `Nothing was received from ${telnetNoun(src)} for ${formatDelay(idleTimeoutMs)} — the link may have dropped.`);
+    else sock.destroy();
   });
-  sock.on('close', () => { if (isCurrentSource(src)) markSourceDown(src); });
+  sock.on('data', (chunk) => { if (mine()) onData(srcName, chunk); });
+  sock.on('error', (err) => { if (mine()) telnetLost(src, `${plainNetError(err, telnetNoun(src))}.`); });
+  sock.on('close', () => {
+    if (mine()) telnetLost(src, `${capitalize(telnetNoun(src))} closed the connection — it may not allow logging in again right away.`);
+  });
   src.socket = sock;
 }
 
 // --- DX Cluster (telnet) source ---
 
-function sendHistoryCommandFor(srcName) {
-  const src = sourceStates.get(srcName);
-  if (!src || src.status !== 'logging_in') return;
-  src.status = 'live';
+// Login finished: the source is live. Ask for recent spots, and watch that readable spots arrive.
+function sendHistoryCommand(src) {
+  if (!isCurrentSource(src) || src.status !== 'logging_in') return;
+  Object.assign(src, { status: 'live', liveSince: Date.now(), spotsParsed: 0 });
+  src.firstSpotTimer = setTimeout(() => {
+    src.firstSpotTimer = null;
+    if (!isCurrentSource(src) || src.status !== 'live' || src.spotsParsed) return;
+    src.warning = 'Logged in, but the cluster has not sent any readable spots — check the address and port in Configure.';
+    sayTo('', `${src.config.name}: ${src.warning}`);
+    broadcastCompositeStatus();
+  }, CLUSTER_FIRST_SPOT_WAIT_MS);
   broadcastCompositeStatus();
   if (src.socket) src.socket.write(CLUSTER_HISTORY_COMMAND + '\r\n');
 }
@@ -700,13 +863,13 @@ function sendHistoryCommandFor(srcName) {
 function advanceLoginStateFor(srcName, line) {
   const src = sourceStates.get(srcName);
   if (!src || !src.socket || src.status !== 'logging_in') return;
-  if (/login:|call\s*sign:|Please enter your call/i.test(line)) {
-    src.socket.write(src.callsign + '\r\n');
+  if (LOGIN_PROMPT_RE.test(line)) {
+    sendLoginCallsign(src);
     return;
   }
   if (/dxspider\s*>|de\s+\w+-\d+/i.test(line)) {
     if (src.loginTimer) { clearTimeout(src.loginTimer); src.loginTimer = null; }
-    sendHistoryCommandFor(srcName);
+    sendHistoryCommand(src);
   }
 }
 
@@ -714,21 +877,16 @@ function onTelnetData(srcName, chunk) {
   const src = sourceStates.get(srcName);
   if (!src) return;
 
-  const clean = stripTelnetIAC(chunk);
-  src.buffer += clean.toString('latin1');
-
-  const lines = src.buffer.split('\n');
-  src.buffer = lines.pop();
-
-  for (const rawLine of lines) {
-    const trimmed = stripAnsi(rawLine.replace(/\r/g, '')).trim();
-    if (!trimmed) continue;
-
+  for (const trimmed of takeTelnetLines(src, chunk)) {
     let parsed = false;
     if (src.status === 'logging_in') {
       advanceLoginStateFor(srcName, trimmed);
     } else if (src.status === 'live') {
       parsed = handleRawSpot(trimmed, srcName) !== null;
+      if (parsed) {
+        src.spotsParsed = (src.spotsParsed || 0) + 1;
+        if (src.warning) { src.warning = ''; broadcastCompositeStatus(); }
+      }
     }
     broadcast({ type: 'console', data: { line: trimmed, parsed, source: srcName } });
   }
@@ -741,45 +899,85 @@ function openTelnetSource(config, callsign) {
   broadcastCompositeStatus();
   openTelnetSocket(src, {
     onData: onTelnetData,
-    onNoPrompt: (sock) => {
-      sock.write(callsign + '\r\n');
-      setTimeout(() => sendHistoryCommandFor(srcName), LOGIN_SETTLE_MS);
+    idleTimeoutMs: CLUSTER_IDLE_TIMEOUT_MS,
+    onNoPrompt: () => {
+      sendLoginCallsign(src);
+      // Kept on the source so stopSource cancels it: an untracked timer once marked a NEW
+      // connection (Disconnect + Connect within 3 s) live before its login.
+      src.settleTimer = setTimeout(() => { src.settleTimer = null; sendHistoryCommand(src); }, LOGIN_SETTLE_MS);
     },
   });
 }
 
 // --- HTTP fetch ---
 
+// A network error as a sentence the user can act on (never "ECONNREFUSED" or "socket hang up").
+// `what` names the other end: 'site' for web fetches, 'cluster' / 'RBN server' for telnet.
+// Errors that already carry a plain sentence (no system code) pass through unchanged.
+function plainNetError(e, what = 'site') {
+  const code = (e && e.code) || '';
+  const msg  = String((e && e.message) || e || '');
+  const the  = /^the /i.test(what) ? what : `the ${what}`;
+  if (e instanceof SyntaxError) return `${capitalize(the)} sent something that is not the expected data`;
+  if (['ENOTFOUND', 'EAI_AGAIN', 'ENONET', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN'].includes(code)) {
+    return `No internet connection, or the name of ${the} could not be found`;
+  }
+  if (code === 'ECONNREFUSED')                                   return `${capitalize(the)} refused the connection`;
+  if (code === 'ETIMEDOUT' || code === 'ESOCKETTIMEDOUT')        return `${capitalize(the)} did not answer in time`;
+  if (['ECONNRESET', 'EPIPE', 'ECONNABORTED'].includes(code) || /socket hang up/i.test(msg)) {
+    return 'The connection was dropped';
+  }
+  if (code === 'ERR_TLS_CERT_ALTNAME_INVALID' || /certificate/i.test(msg)) return `${capitalize(the)}'s security certificate is not valid`;
+  return msg || `${capitalize(the)} could not be reached`;
+}
+
+// JSON.parse for feed bodies: a page that is not JSON (an error page, HTML) becomes a plain sentence
+function parseFeedJson(text) {
+  try { return JSON.parse(text); }
+  catch (e) { throw new Error(plainNetError(e)); }
+}
+
+const plainHttpError = (message, code) => Object.assign(new Error(message), { code });
+
 // GET a URL as text. Bounded on every axis: time, redirect hops and response size, so a
-// misbehaving site cannot hang a poll, loop forever or exhaust memory.
+// misbehaving site cannot hang a poll, loop forever or exhaust memory. Rejects with a plain
+// sentence (plainNetError), also when the site answers with an error page (status 400 and up).
 function httpGet(url, extraHeaders = {}, redirectsLeft = HTTP_MAX_REDIRECTS) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve, rejectRaw) => {
+    const reject = e => rejectRaw(new Error(plainNetError(e)));
     let target;
-    try { target = new URL(url); } catch (_) { return reject(new Error(`Invalid URL: ${url}`)); }
+    try { target = new URL(url); } catch (_) { return reject(new Error(`This is not a valid web address: ${url}`)); }
     if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-      return reject(new Error(`Unsupported URL scheme: ${target.protocol}`));
+      return reject(new Error(`Only http:// and https:// web addresses can be used (not ${target.protocol})`));
     }
     const mod  = target.protocol === 'https:' ? https : http;
     const opts = { timeout: HTTP_TIMEOUT_MS, headers: { 'User-Agent': HTTP_USER_AGENT, ...extraHeaders } };
     const req = mod.get(target, opts, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        if (redirectsLeft <= 0) return reject(new Error('Too many redirects'));
-        const next = new URL(res.headers.location, target).toString();   // location may be relative
-        return httpGet(next, extraHeaders, redirectsLeft - 1).then(resolve, reject);
+        if (redirectsLeft <= 0) return reject(new Error('The site sent the request elsewhere too many times'));
+        let next;
+        // location may be relative; a malformed one used to throw here and kill the server
+        try { next = new URL(res.headers.location, target).toString(); }
+        catch (_) { return reject(new Error('The site sent the request to an address that is not valid')); }
+        return httpGet(next, extraHeaders, redirectsLeft - 1).then(resolve, rejectRaw);
+      }
+      if (res.statusCode >= 400) {
+        res.resume();
+        return reject(new Error(`The site answered with an error (${res.statusCode} ${res.statusMessage || http.STATUS_CODES[res.statusCode] || ''})`.replace(' )', ')')));
       }
       const chunks = [];
       let size = 0;
       res.on('data', (c) => {
         size += c.length;
-        if (size > HTTP_MAX_BYTES) { req.destroy(new Error(`Response larger than ${HTTP_MAX_BYTES} bytes`)); return; }
+        if (size > HTTP_MAX_BYTES) { req.destroy(new Error('The site sent far more data than expected')); return; }
         chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
       });
       res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
       res.on('error', reject);
     });
     req.on('error', reject);
-    req.on('timeout', () => { req.destroy(new Error('HTTP request timed out')); });
+    req.on('timeout', () => { req.destroy(plainHttpError('timed out', 'ETIMEDOUT')); });
   });
 }
 
@@ -788,9 +986,19 @@ function httpLog(srcName, text) {
 }
 
 // Mark a polled source failed and tell the user which one and why
+// (A source stopped while its poll was in flight reports nothing: it is no longer the user's.)
 function reportPollError(src, e) {
+  if (!isCurrentSource(src)) return;
   src.status = 'error';
-  broadcast({ type: 'error', data: { message: `${src.config.name}: ${e.message || e.code || 'request failed'}` } });
+  src.detail = plainNetError(e);
+  broadcast({ type: 'error', data: { message: `${src.config.name}: ${src.detail}` } });
+  broadcastCompositeStatus();
+}
+
+// A poll succeeded: the source is live again
+function markPollOk(src) {
+  src.status = 'live';
+  src.detail = '';
   broadcastCompositeStatus();
 }
 
@@ -813,6 +1021,7 @@ async function pollHttpSource(srcName) {
 
   try {
     const body = await httpGet(src.config.url);
+    if (!isCurrentSource(src)) return;   // stopped (Disconnect) while the page was loading
     // Split by line FIRST then strip HTML on each line individually. Stripping the whole body
     // lets <[^>]+> match across newlines when a comment contains a bare '<' (grid path <ES>),
     // which collapses the page into one unparseable string.
@@ -827,8 +1036,12 @@ async function pollHttpSource(srcName) {
     }
 
     httpLog(srcName, `Poll done: ${candidates.length} lines → ${newCount} new, ${mergedCount} merged, ${unparsed} not spots`);
-    src.status = 'live';
-    broadcastCompositeStatus();
+    // Honest state: a page that answers but holds no readable spot at all (an error page, a web
+    // page, binary data) is a failure. A page whose spots are all ones already shown is fine.
+    if (candidates.length === unparsed) {
+      throw new Error('The site answered, but its page has no readable spots — the address may be wrong or the site may have changed');
+    }
+    markPollOk(src);
   } catch (e) {
     reportPollError(src, e);
   }
@@ -838,9 +1051,12 @@ async function pollHttpSource(srcName) {
 
 function parsePotaSpot(raw, srcName) {
   const freqNum = parseFloat(raw.frequency);   // POTA API returns kHz
-  if (isNaN(freqNum) || freqNum <= 0) return null;
+  if (!(freqNum >= SPOT_FREQ_MIN_KHZ && freqNum <= SPOT_FREQ_MAX_KHZ)) return null;
+  if (!CALLSIGN_RE.test(String(raw.activator || '').trim().toUpperCase())) return null;
   const freqKhz = String(freqNum.toFixed(1));
   const rawTime = String(raw.spotTime || '');
+  const spotDate = parseUtcTimestamp(rawTime);
+  if (isNaN(spotDate.getTime())) return null;   // unreadable time: counted as an unreadable row
   return {
     spotId:   raw.spotId,
     activator: String(raw.activator || '').trim(),
@@ -852,7 +1068,7 @@ function parsePotaSpot(raw, srcName) {
     parkName:  String(raw.name || raw.parkName || '').trim(),
     location:  String(raw.locationDesc || '').trim(),
     spotTime:  rawTime,
-    ...utcStamps(parseUtcTimestamp(rawTime)),
+    ...utcStamps(spotDate),
     comments:  String(raw.comments || '').trim(),
     spotter:   String(raw.spotter || '').trim(),
     source:    srcName,
@@ -864,13 +1080,30 @@ const JSON_SPOT_APIS = {
   'pota-api': { label: 'POTA', parse: parsePotaSpot, message: 'pota_refresh' },
 };
 
+// All running sources' latest spots for one message type; a spot listed by two sources once
+function jsonSpotUnion(message) {
+  const seen = new Set(), out = [];
+  for (const { message: m, spots } of jsonSpotLists.values()) {
+    if (m !== message) continue;
+    for (const s of spots) {
+      const id = s.spotId !== undefined && s.spotId !== null ? `id:${s.spotId}` : null;
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      out.push(s);
+    }
+  }
+  return out;
+}
+
 async function pollJsonSpotSource(srcName) {
   const src = sourceStates.get(srcName);
   const api = src && JSON_SPOT_APIS[src.type];
   if (!api) return;
   try {
-    const rawSpots = JSON.parse(await httpGet(src.config.url));
-    if (!Array.isArray(rawSpots)) throw new Error(`${api.label} API did not return a list of spots`);
+    const body = await httpGet(src.config.url);
+    if (!isCurrentSource(src)) return;   // stopped (Disconnect) while the list was loading
+    const rawSpots = parseFeedJson(body);
+    if (!Array.isArray(rawSpots)) throw new Error(`The ${api.label} site did not send a list of spots`);
     const parsed = [];
     let unreadable = 0;
     for (const raw of rawSpots) {
@@ -885,9 +1118,9 @@ async function pollJsonSpotSource(srcName) {
     if (rawSpots.length && !parsed.length) {
       throw new Error(`${api.label} feed returned ${rawSpots.length} entries but none were readable spots — the feed may have changed`);
     }
-    broadcast({ type: api.message, data: parsed });
-    src.status = 'live';
-    broadcastCompositeStatus();
+    jsonSpotLists.set(src, { message: api.message, spots: parsed });
+    broadcast({ type: api.message, data: jsonSpotUnion(api.message) });
+    markPollOk(src);
   } catch (e) {
     reportPollError(src, e);
   }
@@ -929,6 +1162,7 @@ function startPolledSource(config) {
 // --- RBN telnet source ---
 
 function parseRbnSpot(line, srcName) {
+  if (line.length > SPOT_LINE_MAX_CHARS) return null;   // never run the regex on a huge line
   const m = RE_RBN.exec(line);
   if (!m) return null;
   const [, skimmer, freq, heardCall, mode, signalDb, speed, type, time] = m;
@@ -949,29 +1183,29 @@ function parseRbnSpot(line, srcName) {
   };
 }
 
-// Shortly after the callsign is sent the feed is usable, whether or not the node says anything more
-function setRbnLiveSoon(srcName) {
-  setTimeout(() => {
-    const src = sourceStates.get(srcName);
-    if (src && src.status === 'logging_in') setRbnLive(srcName);
+// Shortly after the callsign is sent the feed is usable, whether or not the node says anything more.
+// Timers live on the source so stopSource cancels them and they can never act on a successor.
+function setRbnLiveSoon(src) {
+  if (src.settleTimer) clearTimeout(src.settleTimer);
+  src.settleTimer = setTimeout(() => {
+    src.settleTimer = null;
+    if (isCurrentSource(src) && src.status === 'logging_in') setRbnLive(src);
   }, LOGIN_SETTLE_MS);
 }
 
 function advanceRbnLoginFor(srcName, line) {
   const src = sourceStates.get(srcName);
   if (!src || !src.socket || src.status !== 'logging_in') return;
-  if (/login:|call\s*sign:|please enter your call/i.test(line)) {
-    src.socket.write(src.callsign + '\r\n');
-    setRbnLiveSoon(srcName);
-  }
+  if (LOGIN_PROMPT_RE.test(line) && sendLoginCallsign(src)) setRbnLiveSoon(src);
 }
 
-function setRbnLive(srcName) {
-  const src = sourceStates.get(srcName);
-  if (!src || src.status === 'live') return;
+function setRbnLive(src) {
+  if (!isCurrentSource(src) || src.status === 'live') return;
+  const srcName = src.config.name;
   src.status = 'live';
+  src.liveSince = Date.now();
   broadcastCompositeStatus();
-  setTimeout(() => issueShSkimmer(srcName), RBN_SKIMMER_FIRST_QUERY_MS);
+  src.skimmerFirstTimer = setTimeout(() => { src.skimmerFirstTimer = null; issueShSkimmer(srcName); }, RBN_SKIMMER_FIRST_QUERY_MS);
   src.skimmerInterval = setInterval(() => issueShSkimmer(srcName), RBN_SKIMMER_REQUERY_MS);
 }
 
@@ -1003,19 +1237,13 @@ function processSkimmerList(srcName, entries) {
 function onRbnData(srcName, chunk) {
   const src = sourceStates.get(srcName);
   if (!src) return;
-  const clean = stripTelnetIAC(chunk);
-  src.buffer += clean.toString('latin1');
-  const lines = src.buffer.split('\n');
-  src.buffer  = lines.pop();
-  for (const rawLine of lines) {
-    const trimmed = stripAnsi(rawLine.replace(/\r/g, '')).trim();
-    if (!trimmed) continue;
+  for (const trimmed of takeTelnetLines(src, chunk)) {
     if (src.status === 'logging_in') advanceRbnLoginFor(srcName, trimmed);
     if (src.inSkimmerList) {
       const sm = RE_SKIMMER_LINE.exec(trimmed);
       if (sm) {
         src.skimmerBuf.push({ call: sm[1].toUpperCase(), grid: sm[2].toUpperCase() });
-      } else if (RE_RBN.test(trimmed)) {
+      } else if (trimmed.length <= SPOT_LINE_MAX_CHARS && RE_RBN.test(trimmed)) {
         if (src.skimmerTimeout) { clearTimeout(src.skimmerTimeout); src.skimmerTimeout = null; }
         src.inSkimmerList = false;
         processSkimmerList(srcName, src.skimmerBuf || []);
@@ -1024,7 +1252,7 @@ function onRbnData(srcName, chunk) {
     }
     const spot = parseRbnSpot(trimmed, srcName);
     if (spot) {
-      if (src.status === 'logging_in') setRbnLive(srcName);
+      if (src.status === 'logging_in') setRbnLive(src);
       broadcast({ type: 'rbn_spot', data: spot });
       noteSeHeard({ call: spot.heardCall, freq: spot.freq, band: spot.band, mode: spot.mode,
                     spotter: spot.skimmerCall, source: srcName, comment: '' });
@@ -1048,10 +1276,10 @@ function openRbnSource(config, callsign) {
     onData: onRbnData,
     idleTimeoutMs: RBN_IDLE_TIMEOUT_MS,
     onConnected: () => say('TCP connected — waiting for login prompt…'),
-    onNoPrompt: (sock) => {
-      say(`No prompt received — sending callsign ${callsign}`);
-      sock.write(callsign + '\r\n');
-      setRbnLiveSoon(srcName);
+    onNoPrompt: () => {
+      if (!src.callsignSent) say(`No prompt received — sending callsign ${callsign}`);
+      sendLoginCallsign(src);
+      setRbnLiveSoon(src);
     },
   });
 }
@@ -1534,6 +1762,7 @@ async function pollSeSource(srcName) {
   h.lastAttempt = Date.now();
   try {
     const { events, parsed, rejectReasons } = await SE_FETCHERS[src.type](src, srcName);
+    if (!isCurrentSource(src)) return;   // stopped (Disconnect) while the pages were loading
     // A page that yields no rows at all means the site layout changed — keep the cached events
     if (!parsed) throw new Error('page layout not recognized (0 entries found)');
     const rejected = Object.values(rejectReasons).reduce((a, n) => a + n, 0);
@@ -1546,6 +1775,7 @@ async function pollSeSource(srcName) {
     rescanRecentSpotsForSe();
     src.status = 'live';
   } catch (e) {
+    if (!isCurrentSource(src)) return;   // a stopped source reports nothing
     // Fault tolerance: keep showing cached events from this source, flag it in Source Health
     const why = e.message || e.code || 'site could not be reached';
     Object.assign(h, { status: specialEventsBySource.has(srcName) ? 'STALE' : 'FAILED',
@@ -1894,8 +2124,11 @@ function sanitizeSource(raw) {
   return { problem: `${name}: unknown source type "${type}"` };
 }
 
-// Start one validated source
+// Start one validated source. An instance already running under the same name is stopped first,
+// so it can never be orphaned (its socket left open with nothing able to close it).
 function startSource(config, callsign) {
+  const existing = sourceStates.get(config.name);
+  if (existing) { stopSource(existing); sourceStates.delete(config.name); }
   if      (config.type === 'telnet')     openTelnetSource(config, callsign);
   else if (config.type === 'rbn-telnet') openRbnSource(config, callsign);
   else                                   startPolledSource(config);
@@ -1904,7 +2137,7 @@ function startSource(config, callsign) {
 // --- Express app ---
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: JSON_BODY_LIMIT }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.post('/api/connect', (req, res) => {
@@ -1917,7 +2150,12 @@ app.post('/api/connect', (req, res) => {
   const configs = [], problems = [];
   for (const raw of sources) {
     const { config, problem } = sanitizeSource(raw);
-    if (config) configs.push(config); else problems.push(problem);
+    if (!config) problems.push(problem);
+    // Names identify running sources: a second source with the same name (after the name is cut
+    // to SOURCE_NAME_MAX_LENGTH) would replace the first and leave its connection orphaned
+    else if (configs.some(c => c.name === config.name)) {
+      problems.push(`there are two sources named "${config.name}" — give each source its own name in Configure`);
+    } else configs.push(config);
   }
   if (!configs.length) return res.status(400).json({ error: `No usable sources: ${problems.join('; ')}` });
 
@@ -1948,7 +2186,12 @@ app.post('/api/source/start', (req, res) => {
   if (!callsign) return res.status(400).json({ error: 'A valid callsign is required' });
   const { config, problem } = sanitizeSource((req.body || {}).source);
   if (!config) return res.status(400).json({ error: problem });
-  if (sourceStates.has(config.name)) return res.json({ status: 'already_running' });
+  // A source that failed (or is waiting to reconnect) is not running: Start replaces it now
+  const existing = sourceStates.get(config.name);
+  if (existing && existing.status !== 'error') return res.json({ status: 'already_running' });
+  if (!existing && sourceStates.size >= MAX_SOURCES) {
+    return res.status(400).json({ error: `Spot On can run at most ${MAX_SOURCES} sources at once. Stop one first.` });
+  }
   startSource(config, callsign);
   res.json({ status: 'starting' });
 });
@@ -2017,7 +2260,7 @@ function referenceLookupRoute(route, refPattern, urlFor) {
     const cached = cache.get(ref);
     if (cached) return res.json(cached);
     try {
-      const data = JSON.parse(await httpGet(urlFor(ref)));
+      const data = parseFeedJson(await httpGet(urlFor(ref)));
       cache.set(ref, data);
       res.json(data);
     } catch (e) {
@@ -2152,22 +2395,26 @@ function parsePropXml(xml) {
   };
 }
 
+// Health of the solar feed, sent as `propagation_status` after every fetch and to new browsers:
+// { ok, error (plain text, '' when ok), lastGoodAt (ms, 0 = never) }. null until the first fetch.
+let propStatus = null;
+
 async function pollPropData() {
   try {
     const parsed = parsePropXml(await httpGet(HAMQSL_SOLAR_URL));
-    if (!parsed) throw new Error('solar data page layout not recognized');
+    if (!parsed) throw new Error('The solar data page was not in the expected layout');
     propData = parsed;
+    propStatus = { ok: true, error: '', lastGoodAt: parsed.fetched };
     broadcast({ type: 'propagation', data: propData });
   } catch (e) {
     // The last good values stay on screen (they carry their own fetch time); say why they are not fresh
     const why = e.message || e.code || 'site could not be reached';
     console.error('[prop] fetch error:', why);
     httpLog('Propagation', `Solar data not updated: ${why}`);
+    propStatus = { ok: false, error: why, lastGoodAt: propData ? propData.fetched : 0 };
   }
+  broadcast({ type: 'propagation_status', data: propStatus });
 }
-
-setInterval(pollPropData, PROP_POLL_MS);
-pollPropData(); // fetch immediately on startup
 
 // --- RBN skimmer directory (reversebeacon.net status page) ---
 // RBN spots carry no location, so skimmer grids come from the network's own node list:
@@ -2215,8 +2462,28 @@ async function pollRbnSkimmers() {
   }
 }
 
-setInterval(pollRbnSkimmers, RBN_SKIMMER_POLL_MS);
-pollRbnSkimmers(); // fetch immediately on startup
+// --- Background fetches: normal interval after a good fetch, sooner after a failed one ---
+
+const fetchFailures = new Map();   // fetch name -> failed fetches in a row
+
+// Delay before the next fetch named `key`: the normal interval after a good fetch; after a failed
+// one FETCH_RETRY_DELAYS_MS (1, 2, 5, 10 min), then the normal interval again.
+function nextFetchDelay(key, failed, normalMs) {
+  const n = failed ? (fetchFailures.get(key) || 0) + 1 : 0;
+  fetchFailures.set(key, n);
+  return n && n <= FETCH_RETRY_DELAYS_MS.length ? Math.min(FETCH_RETRY_DELAYS_MS[n - 1], normalMs) : normalMs;
+}
+
+// Fetch now, then keep fetching. `failed(result)` tells from the poll's result or state whether it failed.
+function keepFetching(key, poll, normalMs, failed) {
+  const run = async () => {
+    let bad = true;
+    try { bad = failed(await poll()); }
+    catch (e) { console.error(`[${key}] fetch error:`, e.message); }   // polls handle their own errors; counted as a failure
+    setTimeout(run, nextFetchDelay(key, bad, normalMs));
+  };
+  run();
+}
 
 // --- Active Nets ---
 
@@ -2654,7 +2921,8 @@ function scheduleNetLoggerPoll() {
   netloggerPollTimer = setTimeout(async () => {
     await pollNetLogger();
     scheduleNetLoggerPoll();
-  }, refreshMs(netsConfig.refreshNetloggerMinutes, DEFAULT_NETS_CONFIG.refreshNetloggerMinutes));
+  }, nextFetchDelay('netlogger', netSourceHealth.netlogger.status !== 'OK',
+                    refreshMs(netsConfig.refreshNetloggerMinutes, DEFAULT_NETS_CONFIG.refreshNetloggerMinutes)));
 }
 
 function scheduleNetFinderPoll() {
@@ -2662,7 +2930,8 @@ function scheduleNetFinderPoll() {
   netfinderPollTimer = setTimeout(async () => {
     await pollNetFinder();
     scheduleNetFinderPoll();
-  }, refreshMs(netsConfig.refreshNetfinderMinutes, DEFAULT_NETS_CONFIG.refreshNetfinderMinutes));
+  }, nextFetchDelay('netfinder', netSourceHealth.netfinder.status !== 'OK',
+                    refreshMs(netsConfig.refreshNetfinderMinutes, DEFAULT_NETS_CONFIG.refreshNetfinderMinutes)));
 }
 
 function startNetsPolling() {
@@ -2874,8 +3143,7 @@ function startNewsPolling() {
   for (const f of NEWS_FEEDS) {
     newsHealth.set(f.key, { name: f.name, role: f.role, status: 'LOADING', lastRefresh: 0, items: 0, error: null });
   }
-  setInterval(pollNews, NEWS_POLL_MS);
-  pollNews();
+  keepFetching('news', pollNews, NEWS_POLL_MS, () => [...newsHealth.values()].some(h => h.error));
 }
 
 app.post('/api/news/refresh', (_req, res) => {
@@ -2960,8 +3228,7 @@ async function pollContests() {
 }
 
 function startContestPolling() {
-  setInterval(pollContests, CONTEST_POLL_MS);
-  pollContests();
+  keepFetching('contests', pollContests, CONTEST_POLL_MS, () => !!contestHealth.error);
 }
 
 // --- DMR activity (BrandMeister last-heard stream) ---
@@ -3262,10 +3529,18 @@ function setDmrWatch(client, data) {
 // Last resort for any request that fails outside a route's own handling (for example a body
 // that is not valid JSON). Answers in the same JSON shape as every other error and keeps
 // stack traces and file paths on the server.
+// Any other /api address: a JSON answer like every other route, not Express's HTML page
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Spot On does not know this request. Reload the page; if it keeps happening, restart Spot On.' });
+});
+
 app.use((err, _req, res, _next) => {
   const status = err.status >= 400 && err.status < 600 ? err.status : 500;
   if (status >= 500) console.error('[http] request failed:', err.stack || err.message);
-  res.status(status).json({ error: status === 400 ? 'Request could not be read' : (err.expose ? err.message : 'Request failed') });
+  const plain = status === 400 ? 'Request could not be read'
+              : status === 413 ? 'That is more data than Spot On accepts in one request — try a shorter list.'
+              : (err.expose ? err.message : 'Request failed');
+  res.status(status).json({ error: plain });
 });
 
 // --- Auto-shutdown when all browser tabs close ---
@@ -3309,11 +3584,18 @@ wss.on('connection', (ws) => {
   const send = (type, data) => ws.send(JSON.stringify({ type, data }));
   send('status', getCompositeStatus());
 
-  // Send cached data immediately so each tab is populated before its next poll completes
+  // Send cached data immediately so each tab is populated before its next poll completes.
+  // Live Spots and POTA too: after a reload (or in a second window) they used to stay empty while
+  // the badge said Connected. RBN is not replayed: it refills within seconds.
+  const backlog = spotsBacklog();
+  if (backlog.length)                                send('spots_backlog', { spots: backlog });
+  const potaSpots = jsonSpotUnion('pota_refresh');
+  if (potaSpots.length)                              send('pota_refresh', potaSpots);
   if (specialEvents.length || seSourceHealth.size)   send('special_events_refresh', seStatePayload());
   if (rbnSkimmers.length)                            send('skimmer_list', rbnSkimmers);
   if (propData)                                      send('propagation', propData);
-  if (netsCombined.length || netsFavorites.length)   send('nets_refresh', netsPayload());
+  if (propStatus)                                    send('propagation_status', propStatus);
+  send('nets_refresh', netsPayload());   // always: a browser must see FAILED/STALE health even with no nets
   if (newsHealth.size)                               send('news_refresh', newsPayload());
   if (contestHealth.status !== 'LOADING')            send('contests_refresh', contestsPayload());
 
@@ -3332,16 +3614,37 @@ wss.on('connection', (ws) => {
 loadEnvFile();
 loadDupeConfig();
 loadNetsConfig();
-startNetsPolling();
-startNewsPolling();
-startContestPolling();
+
+// Fetches that run whether or not the user has pressed Connect. Started only once the server is
+// listening: a second copy of Spot On on a busy port must exit without loading any site.
+function startBackgroundFetches() {
+  keepFetching('solar', pollPropData, PROP_POLL_MS, () => !propStatus || !propStatus.ok);
+  keepFetching('skimmers', pollRbnSkimmers, RBN_SKIMMER_POLL_MS, count => !count);
+  startNetsPolling();
+  startNewsPolling();
+  startContestPolling();
+}
 
 server.on('error', (e) => {
   const why = e.code === 'EADDRINUSE' ? `port ${PORT} is already in use (is Spot On already running?)` : e.message;
   console.error(`Spot On could not start: ${why}`);
   process.exit(1);
 });
+// The WebSocket server repeats the web server's errors; the handler above already reports them.
+// Without a listener here a busy port ended in a stack trace instead of the message above.
+wss.on('error', (e) => { if (e.syscall !== 'listen') console.error('[ws] server error:', e.message); });
 
 server.listen(PORT, HOST, () => {
   console.log(`Spot On server running at http://localhost:${PORT} (listening on ${HOST})`);
+  startBackgroundFetches();
 });
+
+// Last-resort handlers. The server runs hidden (the launcher sends stderr to spoton.log), and a
+// server that dies leaves the browser saying "Server not reachable" with nobody to restart it.
+// So both are logged with a timestamp and the server keeps running: every source, poll and route
+// already handles its own errors, so anything reaching here is one failed operation, not
+// corrupt shared state.
+const logFatal = (what, err) =>
+  console.error(`${new Date().toISOString()} [process] ${what} (Spot On keeps running):`, (err && err.stack) || err);
+process.on('unhandledRejection', reason => logFatal('unhandled promise rejection', reason));
+process.on('uncaughtException', err => logFatal('unexpected error', err));
