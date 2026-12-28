@@ -99,21 +99,31 @@ Established by the boilerplate audit. Keep new code inside these lines.
 
 **Network exposure.** The server listens on `127.0.0.1` only. `SPOTON_HOST=0.0.0.0` opens it to the LAN (there is no login, so only do that on a trusted network); `SPOTON_PORT` changes the port (default 3000, the launcher reads the same variable).
 
+**Request gate (server.js).** Any web page the user has open could otherwise send requests to this local server (a text/plain POST needs no permission) or, through DNS rebinding, read its answers. So every request under `/api` and every WebSocket upgrade passes the same checks (`isAllowedHost`, `isOwnOrigin`):
+* The `Host` header must be `localhost:PORT`, `127.0.0.1:PORT` or `[::1]:PORT`. When `SPOTON_HOST` is set to a non-loopback address (`LAN_MODE`) any Host is accepted — LAN mode is an explicit opt-in.
+* A browser `Origin` header must be this server itself (`http://<Host>`), and `Sec-Fetch-Site: cross-site` is always refused. Requests with no `Origin` (curl, the launcher, Node) are allowed. A refused request answers 403 with `REFUSED_ORIGIN_MESSAGE`; the WebSocket's `verifyClient` applies the same rules.
+* A non-GET/HEAD request that carries a body must be `Content-Type: application/json`, else 415 (`REFUSED_TYPE_MESSAGE`).
+* Limits: JSON body `JSON_BODY_LIMIT` (512 kb — big enough for the largest allowed favorites list, 200 × 6 fields × 200 chars; a larger body answers 413 in plain words), WebSocket messages from the browser `WS_MAX_PAYLOAD_BYTES` (64 KB).
+* An unknown `/api/...` address answers a JSON 404, never Express's HTML page.
+* Manual-refresh routes are throttled with `makeThrottle`: Special Events, News, Active Nets and the RBN skimmer list one per 60 s; QRZ Test Login one per 10 s (`QRZ_TEST_MIN_MS`). A throttled request answers 429. The refresh routes use one friendly sentence, `THROTTLED_MESSAGE` ("Refreshed a moment ago — please wait a minute."), which must never read like a failure; Test Login says "Tested a moment ago — please wait a few seconds and try again."
+
 **One way to do each thing (server.js).**
-* `httpGet` is the only outbound HTTP function: 15 s timeout, 5 redirects, 10 MB cap, http/https only. `openDmrStream` is the only outbound WebSocket.
+* `httpGet` is the only outbound HTTP function: 15 s timeout, 5 redirects, 10 MB cap, http/https only. It rejects a response with status 400 or higher ("The site answered with an error (404 Not Found)") and a redirect to a malformed address — an error page is never treated as data. Every rejection is a plain sentence made by `plainNetError(e, what)` (also used for telnet errors): "No internet connection, or the name of the site could not be found", "The site refused the connection", "The site did not answer in time", "The connection was dropped", "The site sent something that is not the expected data". Feed bodies are parsed with `parseFeedJson`, which turns a non-JSON page into that last sentence. Callers show `e.message` as is — never add system codes (ECONNREFUSED…) to what the user sees. `openDmrStream` is the only outbound WebSocket.
 * `writeFileAtomic` is the only way config files are written (temp file + rename). Save functions throw on failure and change in-memory settings only after the file is on disk; routes answer 500 with the reason — never `ok` for a save that did not happen.
 * `makeBoundedCache` for every lookup cache (QRZ, POTA park): 500 entries, 12 h.
-* `sanitizeSource` validates every source the browser sends (name, type, host/port or http(s) URL, poll interval clamped to 30 s – 24 h) and passes on only the fields the server uses. `startSource` starts any type; `stopSource` releases any type's timers/socket.
-* Polled sources (DX Summit, POTA, all Special Events types) share one lifecycle: `pollerFor` → `runPollLoop` → `startPolledSource`. Telnet sources (DX cluster, RBN) share `openTelnetSocket`. A stopped or restarted source can never act on its replacement (`isCurrentSource`).
+* `sanitizeSource` validates every source the browser sends (name cut to `SOURCE_NAME_MAX_LENGTH` = 60, type, host/port or http(s) URL, poll interval clamped to 30 s – 24 h) and passes on only the fields the server uses. `startSource` starts any type and first stops any instance already running under the same name; `stopSource` releases any type's timers/socket. Source names identify running sources, so `/api/connect` refuses two sources with the same name (after the cut to 60 characters) and names them in its answer. At most `MAX_SOURCES` (40) sources: `/api/connect` refuses a longer list, `/api/source/start` refuses a new source when 40 are already present.
+* Polled sources (DX Summit, POTA, all Special Events types) share one lifecycle: `pollerFor` → `runPollLoop` → `startPolledSource`. Telnet sources (DX cluster, RBN) share `openTelnetSocket`. A stopped or restarted source can never act on its replacement (`isCurrentSource`): every timer and socket handler of a source lives on the source object, is cleared by `stopSource`, and re-checks `isCurrentSource` (and a poll re-checks it after each `await`) before it does anything. A source stopped while its poll was in flight reports nothing.
 * Tunable numbers and service URLs are named constants at the top of server.js — no new inline timeouts or URLs.
+* Background fetches that run with or without Connect (solar, RBN skimmer list, nets, news, contests) start only after the server is listening (`startBackgroundFetches`), so a second copy of Spot On on a busy port exits without loading any site. `keepFetching` / `nextFetchDelay` run them: the normal interval after a good fetch; after a failed one the retry delays `FETCH_RETRY_DELAYS_MS` (1, 2, 5, 10 minutes), then the normal interval again. Never retry faster than that — sites such as the contest calendar ask not to be loaded unnecessarily.
+* `process.on('unhandledRejection')` and `process.on('uncaughtException')` log a timestamped stack to stderr (the launcher sends it to `spoton.log`) and the server keeps running: a hidden server that dies leaves the browser saying "Server not reachable" with nobody to restart it. Every source, poll and route already handles its own errors, so anything reaching these handlers is one failed operation, not corrupt shared state.
 
-**Honest state.** A feed that answers but yields no readable spots is an error, not "connected, 0 spots". When the browser loses the server the status badge says so. Skipped sources are reported in the Console tab.
+**Honest state.** A feed that answers but yields no readable spots is an error, not "connected, 0 spots" (a page whose spots are all ones already shown is fine). When the browser loses the server the status badge says so. Skipped sources are reported in the Console tab. A telnet cluster that is logged in but sends no readable spot is shown as errored, not green (see Connection Behavior).
 
-**Errors.** No empty `catch`. Either handle it, show it to the user (alert / message line / Console tab), or log it with a comment saying why continuing is safe. Client code uses `postJson`, which throws with the server's explanation when a request is refused.
+**Errors.** No empty `catch`. Either handle it, show it to the user (alert / message line / Console tab), or log it with a comment saying why continuing is safe. Client code uses `postJson`, which throws with the server's explanation when a request is refused; a `TypeError` from `fetch` means the server is not running and is shown as "Spot On's server is not running. Close this tab and start Spot On again." Messages to the user are plain sentences that say what to do next.
 
 **Browser.** Text from feeds goes through `esc()`; links from scraped data go through `safeUrl()` (http/https only). Free text that may contain web addresses (Special Events popup: title, location, QSL, website, description, supplemental notes) goes through `linkify()`, which escapes the text and makes `http(s)://` and `www.` addresses clickable in a new tab. Live tables redraw through `scheduleRender` (at most once per 200 ms) and keep at most 5000 rows each (`MAX_SPOT_ROWS`, `MAX_RBN_ROWS`). No built-in callsign: first run asks for it in Configure.
 
-**Launcher.** `start-dxspots.vbs` runs from its own folder and stops only the Node process listening on the Spot On port — never `taskkill /IM node.exe`.
+**Launcher.** `start-dxspots.vbs` runs from its own folder and stops only the Node process listening on the Spot On port — never `taskkill /IM node.exe`. See **Launcher and Packaging**.
 
 ---
 
@@ -146,15 +156,30 @@ Dark theme. Avoid dark gray text on near-black backgrounds.
 ```text
 Normal text:    #E6E6E6
 Secondary text: #BFC7D5
+Tertiary text:  #8F9BB0   (the darkest text allowed)
 ```
 
 Links, clickable callsigns, and interactive elements must be visually obvious.
+
+**Contrast.** All text that a user must read is at least 4.5:1 against its background: nothing darker than `#8F9BB0` (hints, ages, counts, empty rows, labels, close buttons, placeholders). Only decorative separators may be dimmer. Warnings and refusals use amber (`#ffb74d`); failures use `#e05050` (the old `#cc3333` was too dark). New colors in CSS or in the script's inline `style=` literals must follow this; a few CSS attribute-selector rules near the table styles lift old inline `color:#555/#666/#888` literals, but do not rely on them for new code.
+
+**Minimum text size.** 11 px for anything a user must read (badges, pills, tags, sort arrows, labels), 12 px for table cells. No new 9–10 px text; check that nothing overflows at 1280×720 after a size change.
+
+**Narrow windows.** The tab bar wraps onto a second row (`flex-wrap`) instead of cutting tabs off; the header title does not wrap; the status badge is truncated with an ellipsis and its full text is the tooltip (`badge.title`); the clock bar wraps. Below 1400 px width the Live Spots **Raw** column is hidden (CSS media query) so Source fits; it shows again on wide windows. Verify layout changes at 853, 1024 and 1280 px width.
+
+**Worked / wanted lights** (13 Colonies, Field Day `.mat-light`): color is not the only cue — *wanted* is a hollow ring in light red (`#ff5a5a`), *worked* is a filled green dot (`#22cc66`). Script class names stay `wanted` / `worked`.
+
+**Scrollbars** are styled app-wide (`scrollbar-color`) to match the dark theme.
+
+**Favicon.** An inline SVG data-URI `<link rel="icon">` (radio-wave arcs over "SO") — no external file, so `/favicon.ico` is never requested.
+
+**Status badge** colors: Disconnected is secondary text `#BFC7D5` on `#333`; see Connection Behavior for the states.
 
 ---
 
 # Clocks
 
-Two clocks always visible. UTC clock (always UTC). Configurable clock (user-selectable time zone, 12/24-hour format, default America/New_York 12-hour). Clock settings saved to localStorage.
+Two clocks always visible. UTC clock (always UTC). Configurable clock (user-selectable time zone, 12/24-hour format). The default time zone is the PC's own (`Intl.DateTimeFormat().resolvedOptions().timeZone`; America/New_York only if the browser cannot say) with the 12-hour format. An empty Time Zone box in Configure means "follow the PC's zone"; a typed zone must be one the browser accepts (`isValidTimeZone`) — Configure refuses anything else (e.g. "Central") with a message, and a stored invalid zone or format falls back to the default. Configure offers the browser's zone names as suggestions (datalist). Clock settings saved to localStorage.
 
 ---
 
@@ -164,9 +189,11 @@ A compact bar between the clock bar and tab bar showing current solar/geomagneti
 
 **Placement:** Inline in the clock bar, between the Local clock and the Search All input. Separated by borders. No separate bar row.
 
-**Display:** `Solar SSN {n} | SFI {n} | A {n} | Kp {n} | X-Ray {class}` — age indicator after X-Ray.
+**Display:** `Solar SSN {n} | SFI {n} | A {n} | Kp {n} | X-Ray {class}` — age indicator after X-Ray ("just updated" / "updated 12m ago"; redrawn every minute by the browser, not only when a message arrives).
 
-**Data source:** HamQSL solar XML (`https://www.hamqsl.com/solarxml.php`). Backend polls every 15 minutes at startup (not tied to Connect). Cached data sent to new WS clients on connect. WS message type: `propagation`.
+**Data source:** HamQSL solar XML (`https://www.hamqsl.com/solarxml.php`). Backend polls every 15 minutes (not tied to Connect), starting once the server is listening; after a failed fetch it retries at 1, 2, 5, 10 minutes. Cached data sent to new WS clients on connect. WS message type: `propagation`.
+
+**Honest state:** after every fetch the server sends WS `propagation_status` `{ ok, error, lastGoodAt }` (`error` is plain text, `lastGoodAt` is epoch ms or 0), and sends the current one to new clients. The age slot then shows amber text instead of a silent "--": "Solar data unavailable — <reason>" when no data has arrived (or none within 60 s of opening the page), or "Solar data is old (last update 1h 20m ago)" when the last fetch failed or the data is older than `PROP_OLD_MS` (45 min). The last good values stay on screen.
 
 **Metrics fetched from XML tags:** `<sunspots>` (SSN), `<solarflux>` (SFI), `<aindex>`, `<kindex>`, `<xray>`.
 
@@ -203,20 +230,39 @@ Special Events sources are separate (see Special Events Tab section).
 
 RBN is disabled by default (high volume) and does not auto-start on Connect. Operator starts RBN manually from the RBN tab Start/Stop buttons.
 
+**Source rules.** Names are unique (compared case-insensitively after trimming, also when editing — the server keys running sources by name), at most 60 characters, at most 40 sources. Host is a bare server name or number (`HOSTNAME_RE`: no spaces, no `http://`), port 1–65535; URL is `http://` or `https://`, no spaces, at most 500 characters; poll interval is a whole number of seconds from 30 to 86400. The Configure form checks the same rules as the server's `sanitizeSource` so a source that saves also starts. **Restore default sources** in Configure puts `DEFAULT_SOURCES` back (after a confirmation; **Cancel** undoes it like any other change).
+
 ---
 
 # Connection Behavior
 
-On Connect: start each enabled non-RBN source. Telnet DX Clusters log in and issue `sh/dx 100`. DX Summit and POTA poll at configured intervals. RBN started manually from its tab; pressing Connect leaves a running RBN feed alone (Disconnect stops everything). A source the server rejects (bad host, bad URL) is skipped and named in the Console tab. All sources deduplicate general spots; POTA/RBN are not deduplicated against cluster data.
+On Connect: start each enabled non-RBN source. Telnet DX Clusters log in and issue `sh/dx 100`. DX Summit and POTA poll at configured intervals. RBN started manually from its tab; pressing Connect leaves a running RBN feed alone (Disconnect stops everything). A source the server rejects (bad host, bad URL, duplicate name) is skipped and named in the Console tab. All sources deduplicate general spots; POTA/RBN are not deduplicated against cluster data. Pressing Connect with no Login Callsign opens Configure (see Configure Dialog); while the page has no live link to the server, Connect only says the server is not running.
 
 Connection status colors: Gray=Disconnected, Yellow=Connecting, Green=Connected, Orange=Partial, Red=Error.
+
+## Telnet feeds (DX cluster and RBN)
+
+Shared by `openTelnetSocket`, which handles every connection of a telnet source:
+* **Login.** The callsign is sent once per connection (`sendLoginCallsign`), at the login prompt or, if none arrives within `LOGIN_PROMPT_WAIT_MS` (3 s), anyway; a prompt without a line end is answered at once. A cluster becomes live when its command prompt appears (or `LOGIN_SETTLE_MS` after the fallback send); then `sh/dx 100` is sent. RBN becomes live at its first spot or `LOGIN_SETTLE_MS` after the callsign.
+* **Link watching.** TCP keepalive (`TELNET_KEEPALIVE_MS`, 60 s) and an idle timeout: `CLUSTER_IDLE_TIMEOUT_MS` (10 min of silence) for clusters, `RBN_IDLE_TIMEOUT_MS` (30 s) for RBN.
+* **Lines.** Split on `\n`, `\r\n` or a lone `\r`; telnet and ANSI codes removed; a line is cut at `TELNET_LINE_MAX_CHARS` (1000). Text with no line end beyond `TELNET_MAX_BUFFER_CHARS` (64 KB) is dropped (said once per connection in the Console) so a feed that never ends a line cannot grow memory.
+* **Automatic reconnect.** Any loss (remote close, error, idle timeout) goes through `telnetLost`: the source shows as errored with a plain reason ("The cluster closed the connection — it may not allow logging in again right away. Trying again in 60 s."), the Console says the same, and the connection is retried after `TELNET_RECONNECT_MIN_MS` (60 s — clusters refuse a second login with the same callsign for a while), doubling per failure up to `TELNET_RECONNECT_MAX_MS` (10 min); a login that lasted `TELNET_STABLE_LOGIN_MS` (10 min) resets the delay. A source the user stopped or restarted never reconnects.
+* **Silent clusters.** A cluster that logged in but has sent no readable spot within `CLUSTER_FIRST_SPOT_WAIT_MS` (2 min) is shown as errored with "Logged in, but the cluster has not sent any readable spots — check the address and port in Configure."; the warning clears with the first readable spot.
+
+**Status message.** WS `status` = `{ status, connected[], errored[], details, running[] }`: `details` maps an errored source's name to its plain-text reason (including "trying again in …"); `running` lists only sources that are working or starting — an errored source (failed, or waiting to reconnect) is not running, so `POST /api/source/start` replaces it immediately instead of answering `already_running`. The RBN tab shows each feed as running / reconnecting (with the reason) / stopped, with Start, Stop and "Retry now".
+
+**A newly connected browser** (reload, second window, WebSocket reconnect) is sent, in this order: `status`; `spots_backlog` `{ spots }` — the most recent `SPOTS_BACKLOG_MAX` (1000) Live Spots, oldest first, in the same shape as `spot` messages (the browser skips ones it already has and draws once); `pota_refresh` with the cached POTA list; `special_events_refresh`; `skimmer_list`; `propagation` and `propagation_status`; `nets_refresh` (always, so a FAILED/STALE health is visible even with no nets); `news_refresh`; `contests_refresh`. RBN spots are not replayed (they refill in seconds). A message from the browser must be JSON; the only one the server acts on is `dmr_watch`.
+
+**POTA with two sources** keeps one list per running source and broadcasts their union (a spot listed by both once, by `spotId`), so one source never overwrites the other.
 
 ---
 
 # Data Objects
 
 ## Common Spot
-`time, date, band, mode, frequency, dxCall, comment, spotter, sources[], rawLines[]`
+`id, time, date, band, mode, freq, call, comment, spotter, sources[], rawLines[], heardAt` (the server's field names are `freq` and `call`).
+
+`heardAt` is on every `spot` message and every `spots_backlog` entry: epoch ms of the spot's own UTC time (`spotTimeMs` — from the `HHMMZ` time and the date when the source gives one; never in the future; with no date, the latest of yesterday/today/tomorrow at that time that is not more than `SPOT_FUTURE_LEEWAY_MS` = 15 min ahead, so a spotter's clock a few minutes fast just before midnight means "now"; unreadable → arrival time). The browser uses it (`heardAtOf`, never later than arrival) for Age, the default sort and purging, so an old history spot does not look new.
 
 ## POTA Spot
 `activator, frequency, band, mode, park, parkName, location, spotTime, spotAge, comments, spotter, source, rawJson`
@@ -235,7 +281,11 @@ See **Special Events Tab → Normalized Event Object** (single definition, kept 
 # Deduplication
 
 ## Live Spots
-Likely duplicate: same DX Call + same Spotter + frequency within 0.5 kHz + time within 10 minutes. On match: merge `sources[]`, preserve `rawLines[]`, show one row. POTA and RBN are never deduplicated against cluster data.
+Likely duplicate: same DX Call + same Spotter + frequency in the same 0.5 kHz bucket (`makeDedupeKey`) + first received within `DEDUP_WINDOW_MS` (2 hours — it covers a full HTTP backlog; measured from when the first copy arrived, not from the spot's own time). On match: merge `sources[]` (WS `spot_update`), preserve `rawLines[]`, show one row. POTA and RBN are never deduplicated against cluster data.
+
+The spotter goes into the key without station marks, so the same spot relayed by a cluster (`OH2BH`) and DX Summit (`OH2BH-@`) merges: `-#` / `-@` skimmer marks (`SPOTTER_SUFFIX_RE`) and `-N` SSIDs are dropped from the key only; the displayed spotter is unchanged.
+
+**Open owner decision:** the window is 2 hours; a 10-minute window was once documented here and the code never used it. Keep 2 hours until the owner decides (a shorter window shows more repeat spots).
 
 ## Special Events
 Two records are the same event when the **callsign matches and the date ranges overlap** (a record with no usable dates matches any range). The highest-confidence record wins and keeps its own details; each lower-confidence duplicate is folded in: its source name goes into `sources[]`, its URL into `sourceUrls[]`, frequencies/bands/callSigns are unioned, blank fields (website, QSL, dates) are filled, and its description is kept as a `supplemental[]` note shown in the detail popup. Same callsign on non-overlapping dates (e.g. a club's monthly K3S activations) stays as separate events. Never show the same callsign/event twice.
@@ -280,6 +330,25 @@ Voice sub-bands: 1840–2000, 3600–4000, 5330–5405, 7125–7300, 14150–143
 
 ---
 
+# Tables
+
+Rules shared by every table (Live Spots, POTA, RBN, Search, 13 Colonies, Field Day, Special Events, Nets, DMR…).
+
+**Empty tables say why** (`emptyStateRow`, class `empty-state`; never a blank table with "0 / 0"):
+* Live Spots / POTA, not connected: "Press Connect (top left) to start receiving spots."; connected, none yet: "Connected — waiting for spots…"; filters hide everything: "No spots match the filters. Press Clear to see all N." (`spotsEmptyText`).
+* RBN: before any feed is started "Press Start next to an RBN feed above to see skimmer reports. RBN is busy: hundreds of reports a minute."; started: "RBN feed started — waiting for skimmer reports…"; a dropped feed: "The RBN feed is reconnecting — …"; filters hiding all: the "No spots match" sentence.
+* Search with no match: "Nothing found for '<query>' in Live Spots, POTA, RBN, Special Events or DMR." (`searchEmptyText`); the "how to search" help shows only before any search. Active Nets and Special Events have their own sentences (see their sections).
+
+**Column widths** (`makeColsResizable`, `setDefaultColWidths`): widths are percentages, set the first time a table is actually on screen and has a width (a hidden tab has none to measure) from a weight per column (`COL_WEIGHTS`: free text such as Comment/Event widest, Time/Band/Mode narrow, minimum `COL_MIN_PX` 56 px); re-planned only when a column is shown or hidden (e.g. Raw). The table is `table-layout: fixed`; cells clip with an ellipsis, and clipped text carries a `title` tooltip where the full text matters (net names, contest names, DMR names). Dragging the line between two columns trades width between those two only (minimum `COL_DRAG_MIN_PX` 30 px); the click that ends a drag never sorts the column.
+
+**Sorting.** Header click cycles ascending → descending → built-in order. Shared helpers: `sortSpotRows` (Live Spots, 13 Colonies, Field Day) and `genericSort` (POTA, RBN, Search). Band sorts in wavelength order (`BAND_ORDER`: 160m … 70cm), never as text; Freq sorts numerically; Special Events Freq/Band sorts by the first frequency in kHz (calendars write MHz or kHz) else the band's lower edge, no frequency last (`seFreqSortKey`). **Age** means the same on every tab: ascending = smallest age (newest) first. Age and Time follow `heardAt`.
+
+**Ages** are redrawn every minute (Live Spots, 13 Colonies, POTA, RBN, Field Day, the solar age).
+
+**Manual refresh buttons** (Special Events, News, Active Nets; `startManualRefresh`): the button reads "Refreshing…" until that tab's new data arrives (or `REFRESH_GIVE_UP_MS`, 90 s), then returns. A refusal — normally the throttle sentence — is a small amber note beside the button for a minute: never an `alert`, never worded as a failure, never written over the last-refreshed time.
+
+**Popups** (QRZ, park) close on a click anywhere else, except on another callsign or park, which switches the popup to that one.
+
 # Filters
 
 **Live Spots:** Band, Mode, Source, Freeform Search, US Spotters Only (K/N/W/A prefix).
@@ -290,7 +359,7 @@ Voice sub-bands: 1840–2000, 3600–4000, 5330–5405, 7125–7300, 14150–143
 1. Skimmer filter: All Skimmers, Nearest (5/10/25), Within Distance (100/250/500/1000 mi), Region, Favorites, Individual.
 2. Row filters: Band, Mode, Heard Call, Skimmer, Skimmer Grid, Freeform Search.
 
-RBN Start/Stop buttons live in a dedicated `#rbnControlBar` between the filter bar and the table. They must never be placed inside the filter bar — the filter bar uses `flex-wrap: wrap` and extra skimmer controls can cause the bar to grow, pushing off elements at the end.
+RBN Start/Stop buttons live in a dedicated `#rbnControlBar` between the filter bar and the table. They must never be placed inside the filter bar — the filter bar uses `flex-wrap: wrap` and extra skimmer controls can cause the bar to grow, pushing off elements at the end. Each feed shows its real state (`rbnFeedState`, from the server's `status`): running (green), reconnecting with the reason (amber; buttons "Retry now" and Stop), or stopped (Start). A dropped feed is never shown as running.
 
 **Special Events:** Status (Active+Upcoming default; Active Only, Upcoming Only, All), State, Band, Freeform Search.
 
@@ -300,7 +369,7 @@ RBN Start/Stop buttons live in a dedicated `#rbnControlBar` between the filter b
 
 Each entry: Callsign, Grid Square, Latitude, Longitude, Country, Region.
 
-**Source of truth:** the RBN's own skimmer directory, `https://www.reversebeacon.net/cont_includes/status.php?t=skt` — one `<tr>` per skimmer with callsign (including `-N` suffix), 6-char grid, DXCC prefix and continent. The backend fetches it at startup and every 6 hours (not tied to Connect), caches it, and sends it to the browser as WS `skimmer_list` (also on WS connect). The **Refresh Skimmers** button re-fetches it. RBN spot lines carry no location, so without this list the distance and region filters cannot work.
+**Source of truth:** the RBN's own skimmer directory, `https://www.reversebeacon.net/cont_includes/status.php?t=skt` — one `<tr>` per skimmer with callsign (including `-N` suffix), 6-char grid, DXCC prefix and continent. The backend fetches it once the server is listening and every 6 hours (not tied to Connect; a failed fetch is retried at 1, 2, 5, 10 minutes), caches it, and sends it to the browser as WS `skimmer_list` (also on WS connect). The **Refresh Skimmers** button re-fetches it (throttled to one per 60 s; a throttled press shows the friendly refresh sentence). RBN spot lines carry no location, so without this list the distance and region filters cannot work.
 
 The built-in `SKIMMER_DB` table in index.html is only an offline fallback; directory entries replace it (`mergeSkimmerList()`).
 
@@ -310,9 +379,11 @@ The built-in `SKIMMER_DB` table in index.html is only an offline fallback; direc
 
 Skimmer regions: Northeast US, Southeast US, Midwest US, Southwest US (includes TX/OK/AR/LA), Northwest US, Canada, Europe, South America, Africa, Asia, Oceania, Other North America.
 
-**Filters must never fail silently.** `#rbnFilterNote` (in `#rbnControlBar`) explains what the Skimmer Filter is doing:
+**Filters must never fail silently.** `#rbnFilterNote` (in `#rbnControlBar`) always explains what the Skimmer Filter is doing:
 * Distance filters (Nearest / Within) with no Home Grid Square: show **no spots** and a message to set it in Configure — never fall back to showing everything.
 * Nearest N: picks the N closest skimmers *currently being heard* and lists them with distances.
+* Within distance: "Showing skimmers within 250 mi of FN20: 7 heard now." (with no distance set: "at any distance … (known locations only)"). Region: "Showing skimmers in Europe: 41 heard now."
+* Favorites: "Showing your N favorite skimmers: …", or with none set "No favorite skimmers set — add them in Configure." and no spots. Individual with nothing picked says to pick a skimmer.
 * Skimmers with no known location are excluded from distance and region filters and counted in the note.
 
 **Clear** resets the row filters *and* the Skimmer Filter (back to All Skimmers).
@@ -325,18 +396,36 @@ Skimmer regions: Northeast US, Southeast US, Midwest US, Southwest US (includes 
 
 Home Callsign and Home Grid Square (Maidenhead). Used for RBN distance-based filters. Both are in Configure and can always be typed by hand.
 
-**Missing Home Grid** (`ensureHomeGrid()`, run at startup once QRZ status is known, and again whenever a distance filter is chosen without a grid):
+Home Callsign may be left blank (the box says "Same as Login Callsign"). **Missing Home Grid** (`ensureHomeGrid()`, run silently at startup once QRZ status is known, and again whenever a distance filter is chosen without a grid):
 
 1. Look up the Home Callsign (or the Login Callsign if none is set) on QRZ. If QRZ returns a grid, save it silently and note it in the Console.
-2. If QRZ is off, fails, or has no grid for the call: open Configure with the Home Grid box focused and a message saying why. Asked at most once per page load.
+2. If QRZ is off, fails, or has no grid for the call, and the user has just chosen a distance filter: open Configure (unless it is already open — never reset what the user is typing) with the Home Grid box focused and "The RBN distance filters need your Home Grid Square — please type it here (<reason>)." Asked at most once per page load. The startup run never opens Configure for the grid (`askUser: false`); only the silent QRZ fill happens then.
 
-Configure has a **Get from QRZ** button next to Home Grid. A QRZ lookup never overwrites a grid the user already has unless that button is pressed. Grid must be 4 or 6 characters (`GRID_RE`); Configure will not close on an invalid grid (blank is allowed).
+Configure has a **Get from QRZ** button next to Home Grid. A QRZ lookup never overwrites a grid the user already has unless that button is pressed. Grid must be 4 or 6 characters (`GRID_RE`); **Save and Close** refuses an invalid grid with a message and saves nothing (blank is allowed).
+
+---
+
+# Configure Dialog
+
+**First run.** With no valid Login Callsign saved, the page opens Configure at load, focused on Login Callsign, with one plain line: "Welcome to Spot On. Type your callsign, then press Save and Close and press Connect." Pressing Connect with no callsign opens it the same way (no alert). It is never opened at start-up for any other reason.
+
+**Buttons.** **Save and Close** validates every field first and saves nothing unless all are valid; the first problem is shown in red beside its field, with "Nothing was saved yet — please correct the line shown in red." **Cancel** closes without saving and undoes source-list edits made while open (`cfgSourcesSnapshot`). A click outside the dialog is Cancel (only when the press also started on the backdrop, so releasing a text selection outside does not discard changes). The button row is sticky at the bottom while the dialog scrolls.
+
+**Escape** closes only what is open, one thing per press, topmost first: Configure (the source edit panel first, then Configure as Cancel), the Field Day clear confirmation, the Skimmer DB overlay, the Special Events popup, the net popup, the QRZ popup, the park popup, the Dupe Panel. With nothing open it does nothing — it must never save Configure's fields. The favorite-net form handles its own Escape.
+
+**Validated fields.** Login Callsign and Home Callsign: `CALLSIGN_RE` (same rule as the server; blank clears a saved callsign). Home Grid: `GRID_RE`. Time Zone: see Clocks. QRZ and HRD sections: see their sections; the server's refusal text is shown as is.
+
+**Saved settings are validated on load.** Browser storage can hold anything, so every loader returns a usable value (`readJson`, `loadJsonObject`, `loadValidCall`, `loadRbnFavorites` = array of strings else empty, the clock loaders, `loadSources` drops entries that are not usable source objects and falls back to `DEFAULT_SOURCES` when none remain, the tab-order loader drops unknown and repeated IDs, worked-state loaders return `{}` for anything but an object). One bad entry must never stop the page or Configure from opening — new localStorage keys need a loader of the same kind.
 
 ---
 
 # QRZ XML Lookup
 
-Optional. Triggered by user action only — never automatic. Credentials stored as backend environment variables (`QRZ_USERNAME`, `QRZ_PASSWORD`, `QRZ_ENABLED`) in the gitignored `.env` file. Never exposed to browser, never committed. **Test Login** in Configure tests what is typed (blank fields fall back to the saved values) without saving, so a login can be checked before Save; username and password are trimmed of stray spaces.
+Optional. Triggered by user action only — never automatic. Credentials stored as backend environment variables (`QRZ_USERNAME`, `QRZ_PASSWORD`, `QRZ_ENABLED`) in the gitignored `.env` file. Never exposed to browser, never committed. **Test Login** in Configure tests what is typed (blank fields fall back to the saved values) without saving, so a login can be checked before Save; username and password are trimmed of stray spaces. Test Login is throttled to one per 10 s (429, "Tested a moment ago — please wait a few seconds and try again.").
+
+**Saving credentials** (`POST /api/qrz/credentials`) is strict: username/password must be text and `enabled` a real boolean, else 400. When neither the request nor the stored login supplies both username and password the answer is 400 ("Enter both your QRZ username and password."; when enabling: "QRZ lookups need your QRZ login…") — never "saved" for nothing. Configure shows the server's refusal as is, and next to the checkbox says when lookups are enabled but no login is stored.
+
+**Lookup callsign.** Portable-style suffixes say where a station is, not who it is: for `/P /M /MM /AM /QRP /A` and a single digit (`QRZ_PORTABLE_SUFFIX_RE`) QRZ is asked for the base call (`qrzQueryCall`: `W1AW/P` → `W1AW`). If QRZ answers "not found" for a call containing `/`, it is asked once more with the longest part that looks like a callsign (`VE3/W1AW`). A callsign QRZ does not have answers HTTP 404 with "W1AW/P was not found on QRZ." (not 500); the result's `call` and QRZ link are those of the call actually asked.
 
 Popup shows: Callsign, Name, City, State, Country, Grid, County, CQ Zone, ITU Zone, QRZ URL.
 
@@ -365,25 +454,32 @@ Provider: `Microsoft.ACE.OLEDB.12.0` with fallback to `Microsoft.Jet.OLEDB.4.0`.
 Stored in `dupe-config.json` on the backend (not localStorage, not .env).
 
 * Enable/disable (boolean)
-* HRD Logbook path
-* Dupe time window: 24h / 48h / 72h / 1 week / Ever / Custom (value + unit)
+* HRD Logbook path — `mdbPath`; **empty means "use the default path"** (`DEFAULT_HRD_LOG_PATH`: the current Windows user's `HRDLLC\HRD Logbook\HRD My Logbook.mdb` under AppData), so the default can always be restored. `GET /api/dupe-config` reports it as `defaultMdbPath`; Configure shows it as the box's placeholder, says "Using the default logbook: …" and offers a **Use default** link when another path is typed.
+* Dupe time window: 24h / 48h / 72h / 1 week / Ever / Custom (value + unit; whole number 1–3650 of hours/days/weeks)
 
-The header has a **Dupe Check** checkbox to toggle enable/disable without opening Configure. A **Dupe Panel** button opens the panel standalone. Both sync with the Configure dialog checkbox.
+**Validation** (`dupeSettingProblem`, plain 400 messages; nothing is saved unless every field sent is valid): `enabled` must be a real boolean, `windowType` one of the list, `customValue` an integer 1–3650 (`DUPE_CUSTOM_MIN/MAX`), `customUnit` hours/days/weeks, `mdbPath` text that is empty or the full path of a `.mdb`/`.accdb` file starting with a drive letter. Network (UNC, `\\server\…`) paths are refused — Windows would send this PC's login to whatever server they name. Turning dupe checking **on** also requires the logbook (the default when the path is empty) to exist: "Your HRD logbook was not found at <path>. Check the path in Configure." Updates may be partial (the header checkbox sends only `enabled`).
+
+**Saved file.** `loadDupeConfig` checks each field of `dupe-config.json` on its own: a bad one falls back to its default, the rest are kept. `GET /api/dupe-config` returns `configWarning` (plain text, `''` when fine) when the file could not be read or some values were reset, and Configure shows it. `windowText` is the saved window in words ("in the last 3 days", "ever").
+
+The header has a **Dupe Mode** checkbox to toggle enable/disable without opening Configure. A **Dupe Panel** button opens the panel standalone. Both sync with the Configure dialog checkbox.
 
 ## Dupe Check Panel
 
 Persistent floating panel, draggable, always-on-top. Opened by clicking a callsign (when dupe enabled) or via the Dupe Panel header button.
 
 **Panel controls:**
-* Callsign input with ✕ clear button — Enter or Check button triggers lookup
+* Callsign input with ✕ clear button — Enter or Check button triggers lookup (the button is disabled while a check runs)
 * Band dropdown (Any Band + all bands)
 * Mode dropdown (Any Mode / CW / Voice / Digital)
-* Time window dropdown (24h / 48h / 72h / 1 week / Ever)
-* Filter selections are saved to localStorage and restored on page load
+* Time window dropdown: **"As set in Configure (<window>)"** (the default; sends no `windowType`, so the server applies the Dupe Window saved in Configure, including Custom), then 24h / 48h / 72h / 1 week / Ever, which override it for this check
+* Filter selections are saved to localStorage (`window` key; "config" when unset or unknown) and restored on page load. Changing Band, Mode or Window re-runs the check when a callsign is present.
 
 **Behavior:**
-* When opened from a spot click, band and mode pre-fill from the spot context.
+* When opened from a spot click, band and mode pre-fill from the spot context. The spot's mode is mapped to a mode group by `dupeModeGroup` (FT8/FT4/RTTY/PSK/JS8/Digital → Digital; SSB/USB/LSB/AM/FM/Phone/DSTAR/Voice → Voice; CW → CW; anything else, e.g. Unknown → Any Mode) — a raw spot mode is never put into the select.
 * When opened standalone, user sets band/mode/window manually.
+* The panel is kept on screen (clamped on drag, on open and on window resize).
+* Not a result: a callsign that fails `CALLSIGN_RE` shows "That does not look like a callsign."; with Dupe Mode off, "Dupe checking is turned off. Tick Dupe Mode (top of the window) or enable it in Configure."; a server refusal is shown as is (amber badge). While a check runs: "Checking your HRD logbook for <call>…"; an older answer never overwrites a newer one.
+* The server's answer carries `windowType`, `windowFrom` (`config` or `panel`) and `windowText`; badge wording uses it: "DUPE: W1AW already worked on 20m CW in the last 3 days", "WORKED BEFORE: … but not in the last 3 days", "NOT A DUPE: … not worked on … in the last 3 days"; for Ever, "(any earlier contact counts)" — never "within ever".
 * All QSOs for the callsign are returned regardless of filter parameters.
 * Contacts that match band + mode + time window are highlighted red (dupe).
 * Contacts matching band + mode but outside the time window are highlighted yellow (worked before).
@@ -402,7 +498,11 @@ Persistent floating panel, draggable, always-on-top. Opened by clicking a callsi
 
 ## Safety
 
-Read-only. Never modify the HRD database. Handle missing file and locked database gracefully. The log path must be a plain `.mdb`/`.accdb` path (`isSafeMdbPath` — it is placed in a connection string); the default is the current Windows user's HRD folder. The query runs through `execFile` (no command shell) from a randomly named temp script.
+Read-only. Never modify the HRD database. Handle missing file and locked database gracefully. The log path must be a plain `.mdb`/`.accdb` path, never a network path (`isSafeMdbPath`, `mdbPathProblem`); the default is the current Windows user's HRD folder. The query runs through `execFile` (no command shell) from a randomly named temp script written with a UTF-8 byte-order mark (Windows PowerShell 5.1 otherwise reads it as ANSI and breaks on a user name with é/ü); the path reaches the script in the environment variable `SPOTON_HRD_PATH`, never pasted into the script text, and output is read as UTF-8.
+
+**Queue.** Dupe checks run one at a time (`queuedHrdQuery`, each starts a PowerShell); a check for a call and path already waiting or running shares that answer; more than `HRD_QUEUE_MAX` (20) waiting is refused with "Too many dupe checks are waiting…".
+
+**Plain messages** (the real driver error is kept, not "Provider cannot be found" for everything — `hrdOpenProblem`): file missing "Your HRD logbook was not found at <path>. Check the path in Configure."; neither ACE nor Jet driver present "The Microsoft Access database driver is not installed. Install 'Microsoft Access Database Engine 2016 Redistributable' (64-bit), then try again."; locked "… is locked by another program or Windows did not allow reading it…"; not an Access file; an Access file without the HRD contacts table; no answer within `HRD_QUERY_TIMEOUT_MS` (20 s); anything else "The logbook could not be read: <reason>". A callsign that fails `CALLSIGN_RE` is refused before any query.
 
 ---
 
@@ -416,13 +516,15 @@ Award modes: Voice, Digital, CW (same mapping as Field Day).
 
 Worked Matrix: station × mode, toggleable, persisted in localStorage.
 
-Spot Table: shows only wanted (not-yet-worked) station/mode combos. Columns: Time, Station, Location, Mode, Band, Frequency, Spotter, Source, Comment.
+Spot Table: shows only wanted (not-yet-worked) station/mode combos. Columns: Time, Age, Station, Location, Mode, Band, Frequency, Spotter, Source, Comment. Every colony spot is kept (up to `MAX_SPOT_ROWS`) and worked combos are hidden only when the table is drawn, so un-marking a station/mode brings its spots back. Age and purging follow `heardAt`.
 
 ---
 
 # Field Day Tab
 
 Qualifying spots: comment contains `FD` (word boundary) or `Field Day` (case-insensitive).
+
+**Section matching** (`parseFdSection`): many section codes are ordinary words (ME, IN, OR, OK, OH, ID, AL, LA, MS, NE…), so a code counts only where a Field Day exchange puts it, written in capitals: after a class (`\d{1,2}[A-F]`, e.g. "FD 3A ENY"), right after "FD" ("FD ENY"), or as the comment's last word. "FD CQ me please", "Field Day look in 20m", "call or QSY" name no section.
 
 ## Band Sub-Tabs
 
@@ -440,17 +542,17 @@ Bands: 160m, 80m, 40m, 20m, 15m, 10m, 6m — each with an independent section ma
 
 ## Section Matrix
 
-85 official ARRL W/VE sections displayed as a 5-column grid, sorted alphabetically by section code. Each cell: section code (bold), full name (muted), Voice / Digital / CW lights. Red = not worked, Green = worked. Click to toggle. Worked state persisted in localStorage per band/section/mode.
+85 official ARRL W/VE sections displayed as a 5-column grid, sorted alphabetically by section code. Each cell: section code (bold), full name (muted), Voice / Digital / CW lights. Hollow red ring = not worked, filled green dot = worked (see Visual Style). Click to toggle. Worked state persisted in localStorage per band/section/mode.
 
 On startup, a one-time migration removes any localStorage entries for obsolete section codes (e.g. CFL, NJ) without clearing valid worked state.
 
-## Clear Button
+## Reset Worked Button
 
-Every band tab (including All) has a Clear button. Clicking shows a confirmation dialog warning that worked state will be lost. Clearing a band tab resets only that band. Clearing the All tab resets all bands.
+Every band tab (including All) has a red **Reset worked…** button (tooltip "Clears the worked marks for this band"; it is named differently from the filter bar's **Clear**, which only resets filters). Clicking shows a confirmation dialog warning that worked state will be lost. Resetting a band tab resets only that band. Resetting the All tab resets all bands.
 
 ## Spot Table
 
-Shows only unworked section/mode spots for the current band. Columns: Time, Age, Mode, Band, Freq, DX Call, Comment, Spotter, Source. A section/mode turning green immediately hides matching spots.
+Shows only unworked section/mode spots for the current band. Columns: Time, Age, Mode, Band, Freq, DX Call, Comment, Spotter, Source. A section/mode turning green immediately hides matching spots. Every Field Day spot is kept (up to `MAX_SPOT_ROWS`); worked ones are hidden when the table is drawn. The Field Day help line under the table says to click a section's light and that a section is matched when written after the class.
 
 ---
 
@@ -541,7 +643,8 @@ Every source normalizes to this shape. New date-quality fields are required:
 * ARRL: the year is in the `<h3>` span (`06/06/2026 | `); an end date earlier than the start crosses New Year.
 * VA3RJ: full ISO dates on the page.
 * 425 DX: year printed in the period column when it is not the current year.
-* No year available: `inferIsoRange()` picks the earliest occurrence that did not end more than 30 days ago (calendars list current and upcoming events).
+* No year available: `inferIsoRange()` picks the earliest occurrence that did not end more than 30 days ago (calendars list current and upcoming events). A start date with no end date stays in its own year unless it is more than `SE_START_ONLY_MAX_AGE_MS` (183 days) old — an event that began a few months ago may still be running — only then is it next year's.
+* Titles cut from long descriptions are cut at a word boundary with "…" (`cutAtWord`: `SE_TITLE_MAX_CHARS` 90 for 425 DX, `SE_VA3RJ_TITLE_MAX_CHARS` 110 for VA3RJ).
 
 The browser never guesses years — it only compares `startIso` / `endIso` with now.
 
@@ -631,16 +734,18 @@ A collapsible section at the bottom of the tab, one row per SE source: Last Refr
 
 Layout top to bottom: Refresh bar → Heard Today → main sortable table → Source Health.
 
-Filters: Status (Active+Upcoming default; Active Only, Upcoming Only, Expired Only, All), State, Band, Freeform Search (also matches source names and supplemental notes).
+Filters: Status (Active+Upcoming default; Active Only, Upcoming Only, Expired Only, All), State, Band (every band the app knows, 160m–70cm), Freeform Search (also matches source names and supplemental notes).
 
 Default sort: status group first (active < upcoming), then by `sortStartUtc` ascending (date order within group).
 
 Dates always show their year ("Jan 19, 2026", "Jan 10, 2027") — a bare "Jan 19" on a year-long event reads as a future date. The year comes from the backend (`startIso` / `endIso`); it is only missing when the date itself is unknown.
-Missing start dates display as **Unknown** (italic, muted). Missing end dates display as **Unknown**.  
+Missing start dates display as **Unknown** (italic, muted; the tooltip is the date warning). Missing end dates display as **Unknown**. "Unknown" is shown once: the date-quality badge is added only when the Start cell does not already say it. The detail popup's Dates row says "not published" when no dates exist.
+
+**Empty table text** (the table never just goes blank): events exist but none match the filters → "No events match the current filters."; connected and sources still fetching → "Loading special events from <names>…" (a source counts as loading until its own health changes, not when a faster source reports first; given up after 5 min); every source failed → "Special events could not be loaded — see Source Health below."; not connected → "Connect to load special events."; otherwise "No special events have been loaded. Check that a Special Events source is ticked in Configure."  
 Partial/Unknown date quality shown as a small badge on the Start cell.  
 Source column is sortable; an event listed by several sources shows the winning source plus "+1" (tooltip names the others).
 
-Manual Refresh button (throttled — 60 s minimum between manual refreshes).
+Manual Refresh button (throttled — 60 s minimum between manual refreshes; the button returns when the sources have answered, and a throttle answer is the small note beside it — see Tables).
 
 ## Fault Tolerance
 
@@ -649,7 +754,7 @@ If any source fails, continue with cached data. Never crash the dashboard becaus
 ## API Endpoints
 
 - `GET /api/special-events` — returns cached `{ events, lastRefresh, health, heard }` (same payload as WS `special_events_refresh`)
-- `POST /api/special-events/refresh` — triggers a fresh fetch (throttled 60 s); returns `{ status: 'refreshing' }` or 429
+- `POST /api/special-events/refresh` — triggers a fresh fetch (throttled 60 s); returns `{ status: 'refreshing' }` or 429 with the friendly throttle sentence
 
 ## Search All
 
@@ -684,7 +789,7 @@ Each tab has a stable internal ID (`TAB_DEFS` in index.html) distinct from its v
 
 On startup:
 1. Load saved tab order from localStorage.
-2. Validate against existing tab IDs — drop unknown IDs, append missing ones at the end.
+2. Validate against existing tab IDs — drop unknown and repeated IDs, append missing ones at the end. The tab bar wraps onto more rows in a narrow window.
 3. Render tabs in the resulting order via `renderTabBar()`.
 
 Tab bar is rebuilt dynamically by `renderTabBar()` — do not add static event listeners to individual tab buttons. The tab bar uses a single delegated click listener on `#tabBar` for switching; drag handlers are attached directly inside `renderTabBar()`. Tab buttons use `cursor: default` — the draggable attribute would otherwise produce an open-hand cursor, so `cursor: default` is set explicitly on `.tab-btn` and overrides it. Only `.tab-btn.dragging` uses `cursor: grabbing`.
@@ -705,13 +810,38 @@ Tabs are reordered by dragging directly in the tab bar. There is no separate Lay
 
 # Search All Sources
 
-Global search from toolbar and Search tab. Searches Live Spots, POTA, RBN, Special Events, DMR (see DMR Tab) (and QRZ cache). Supports callsign, park ref, frequency, band, mode, spotter/skimmer, freeform text.
+Global search from toolbar and Search tab. Searches Live Spots, POTA, RBN, Special Events, DMR (see DMR Tab) (and QRZ cache). Supports callsign, park ref, frequency, band, mode, spotter/skimmer, freeform text. Empty results say what was searched (see Tables).
+
+Special Events rows in Search show the short start date in Time (full range in its tooltip) and the status (ACTIVE / UPCOMING…) in Age. The Active Nets "Spots" action fills the Search tab with the same normalized spot rows (`spotSearchRow`), and says "No spots found near 3970 kHz for <net>." when nothing matches.
 
 ---
 
 # Spot Parsing
 
 Must tolerate variable spacing, missing comments, and formatting differences. Malformed lines must never crash the application.
+
+**Before the regexes** (`tryParseSpot`): runs of 3+ spaces/tabs are collapsed to two spaces (two, not one — a cluster line with no comment needs two separators between call and time) and a line longer than `SPOT_LINE_MAX_CHARS` (300) is not a spot. A line padded with thousands of spaces once made the regexes backtrack for minutes and froze the server. RBN lines over 300 characters are skipped the same way.
+
+**A spot is accepted only when its values are believable** (`spotLooksReal`): frequency from `SPOT_FREQ_MIN_KHZ` (100) to `SPOT_FREQ_MAX_KHZ` (1,300,000 kHz — up to 23 cm); time `HHMMZ` with hour ≤ 23 and minute ≤ 59; a date, when the line has one, with a real month and day; DX call and spotter (after removing `-#`/`-@` marks) matching `CALLSIGN_RE`. Anything else counts as "not a spot" (shown unparsed in the Console, counted in the poll log). POTA rows follow the same frequency rule and also need a valid activator call and a readable `spotTime`. Comments are trimmed. Lines with a day and month but no year get the year that puts the date nearest to now (`dateWithNearestYear` — on 1 January a "31 Dec" spot is last year's).
+
+---
+
+# Launcher and Packaging
+
+`start-dxspots.vbs` is the only way a non-technical user starts Spot On (double-click; no console window). It runs from its own folder and uses no per-user path. Its constants are at the top. In order:
+
+1. **Port and host** from `SPOTON_PORT` (default 3000) and `SPOTON_HOST` (blank or `0.0.0.0` → `127.0.0.1` for its own checks).
+2. **Node.js.** Uses `node\node.exe` next to the launcher when it exists (a bundled Node), else `node` from PATH (`where node`). Neither: a message box with the three install steps (nodejs.org → LTS → restart the PC) and "More help is in README.txt".
+3. **Helper files.** `node_modules\express` and `node_modules\ws` must exist, else a message box saying node_modules is missing or incomplete.
+4. **Old server.** Stops only a Node process listening on the port (never `taskkill /IM node.exe`), then checks up to `PORT_FREE_TRIES` (8) × `PORT_FREE_WAIT_MS` (500 ms) that the port is free; still taken means another program has it, and the message says so.
+5. **Log.** `spoton.log` (stdout and stderr of the server) next to the launcher; the previous launch's log is kept as `spoton.previous.log`, so logs cannot grow without limit. Both are gitignored.
+6. **Waiting.** Starts `node server.js` hidden, then polls `CHECK_PATH` (`/api/qrz/status`, which only Spot On answers with JSON containing `"enabled"`) every `SERVER_POLL_MS` (500 ms) for up to `SERVER_WAIT_MS` (30 s, measured in real elapsed time) — a slow or cold PC needs this — and only then opens the browser. If it never answers, a message box says so and points to `spoton.log`.
+
+All messages go through `Tell`/`Fail`. When the environment variable `SPOTON_TEST` is set, the text is printed (`WScript.Echo`) instead of shown in a message box, so automated tests never wait for a click. Messages are plain sentences for a non-technical person; keep them that way, and keep README.txt in step with them.
+
+`README.txt` (plain text, short lines, for a non-technical person; no names, callsigns or paths from any PC) covers: what Spot On is, what is needed (Windows 10/11, Node.js in three steps, or the bundled `node` folder; the `node_modules` folder or `npm install`), how to start, the first three things to do, how to stop (close the tab; the server shuts itself down 15 s after the last tab closes), what each launcher message means and where `spoton.log` is, and the optional extras (QRZ needs the user's own QRZ XML subscription login; dupe checking needs Ham Radio Deluxe).
+
+`package.json`: name `spot-on`, version `1.1.0`, `private: true`, `engines.node` `>=14.14.0`, dependencies `express` `^4.22.3` and `ws` `^8.23.4` (raised by `npm audit fix`; keep `npm audit` clean when changing dependencies).
 
 ---
 
@@ -753,10 +883,10 @@ All items below are implemented in the working prototype:
 8. Live Spots table: sortable, Band/Mode/Source/Freeform/US-only filters, time-desc default.
 9. POTA tab: sortable, Band/Mode/Activator/Park/Location/Freeform filters.
 10. (SOTA tab removed — see "SOTA Removed".)
-11. RBN tab: two-layer filtering (skimmer filter + row filters); Start/Stop buttons in dedicated control bar independent of filter layout.
+11. RBN tab: two-layer filtering (skimmer filter + row filters, always explained by the filter note); Start/Stop buttons in dedicated control bar independent of filter layout, each feed showing its real state (running / reconnecting / stopped).
 12. Global Search All Sources from toolbar and Search tab.
 13. 13 Colonies tab with 16 stations, worked matrix, spot forwarding, and localStorage persistence.
-14. Field Day tab with 7 band sub-tabs + All totals tab, 85-section matrix (official ARRL W/VE list, alpha by code), spot forwarding, Clear button with confirmation, and localStorage persistence.
+14. Field Day tab with 7 band sub-tabs + All totals tab, 85-section matrix (official ARRL W/VE list, alpha by code), spot forwarding with section matching only where an exchange puts a section, Reset worked button with confirmation, and localStorage persistence.
 15. HRD Logbook dupe check: floating panel with manual callsign entry, band/mode/window filter controls (persistent), all-contacts display with selective dupe/worked highlighting, QRZ info integration.
 16. Header "Dupe Mode" toggle and Dupe Panel button for quick access. (Checkbox label is "Dupe Mode", not "Dupe Check".)
 17. UTC and configurable local clock.
@@ -764,41 +894,53 @@ All items below are implemented in the working prototype:
 19. Search All and QRZ lookup inputs visually distinct (blue vs amber themes with ✕ clear buttons).
 20. 6m, 2m, and 70cm band/sub-band detection.
 21. Source-aware connection status (Gray/Yellow/Green/Orange/Red); errored source names shown in badge.
-22. Special Events tab: ARRL HTML polling + 425 DX News polling + VA3RJ DX Calendar polling, cross-source merge by callsign + overlapping dates, Heard Today section, Source Health section, exact dates resolved on the backend, 7-status classification with date-quality tracking, partial/unknown dates displayed as "Unknown" (never as normal upcoming/active), sortable table with Source column, SE badge in Live Spots, Search All integration, QRZ click support, manual Refresh button (throttled), cached events sent to new WS clients on connect. SE tab shows loading source name(s) while fetching; "Connect to load special events." when idle and empty.
+22. Special Events tab: ARRL HTML polling + 425 DX News polling + VA3RJ DX Calendar polling, cross-source merge by callsign + overlapping dates, Heard Today section, Source Health section, exact dates resolved on the backend, 7-status classification with date-quality tracking, partial/unknown dates displayed as "Unknown" (never as normal upcoming/active), sortable table with Source column, SE badge in Live Spots, Search All integration, QRZ click support, manual Refresh button (throttled), cached events sent to new WS clients on connect. SE tab shows loading source name(s) while fetching, and says why when empty (see Special Events Tab → Tab UI).
 23. Drag-and-drop tab reordering: tabs draggable directly in the tab bar; order persisted in localStorage; tab bar rebuilt dynamically on startup and after each drop.
-24. Propagation metrics: SSN, SFI, A-index, Kp, X-Ray from HamQSL XML (polled every 15 min). Inline in clock bar. Severity color classes. Per-metric hover tooltips with operator-friendly explanations and current value.
+24. Propagation metrics: SSN, SFI, A-index, Kp, X-Ray from HamQSL XML (polled every 15 min). Inline in clock bar. Severity color classes. Per-metric hover tooltips with operator-friendly explanations and current value; an amber note when the solar data is missing or old.
 25. Special Events rows are clickable: clicking a row opens a detail popup with full event info (dates, location, frequencies, QSL, website, description). Popup closes on outside click or ✕. Links and QRZ callsigns are excluded from popup trigger.
-26. Resizable columns: all spot tables (Live Spots, POTA, RBN, 13 Colonies, Field Day, Special Events, Search) use table-layout:fixed after init; drag handles on each column header allow user resizing. Cells clip with text-overflow:ellipsis. Default widths scaled to fit viewport width.
-
-27. Active Nets tab (ID: `nets`, label: `Active Nets`): NetLogger HTML scraping (every 15 min, with www/non-www fallback) + NetFinder HTML scraping (every 15 min). Common normalized net object. Merge/dedup by name+freq. 4 sections: Active Now (ACTIVE + HAPPENING_NOW combined, same green badge), Coming Soon, Favorites, Source Health. Sections hidden when empty (no headers shown for empty tables). Filter bar (status/band/mode/text/fav-only). Row click or name click → detail popup. "Spots" action (row button and popup button) searches live spot cache by freq ±3 kHz + net name, switches to Search tab. Popup has its own delegated click handler since it lives outside #netsWrapper. Favorites stored in `nets-config.json` via POST /api/nets/favorites. Section headers collapse/expand. Source health table with per-source status. Both sources fault-tolerant with stale cache fallback. Tab buttons use default cursor (not pointer).
+26. Resizable columns: all spot tables (Live Spots, POTA, RBN, 13 Colonies, Field Day, Special Events, Search) use table-layout:fixed with percentage widths locked the first time the table is on screen (weighted per column); drag handles trade width between neighbouring columns. Cells clip with text-overflow:ellipsis (see Tables).
+27. Active Nets tab (ID: `nets`, label: `Active Nets`): NetLogger HTML scraping (every 15 min, with www/non-www fallback) + NetFinder HTML scraping (every 15 min). Common normalized net object. Merge/dedup by name+freq. 4 sections: Active Now (ACTIVE + HAPPENING_NOW combined, same green badge), Coming Soon and Scheduled, Favorites, Source Health. Sections hidden when empty (no headers shown for empty tables). Filter bar (status/band/mode/text/fav-only). Row click or name click → detail popup. "Spots" action (row button and popup button) searches live spot cache by freq ±3 kHz + net name, switches to Search tab. Popup has its own delegated click handler since it lives outside #netsWrapper. Favorites stored in `nets-config.json` via POST /api/nets/favorites. Section headers collapse/expand. Source health table with per-source status. Both sources fault-tolerant: after a failure the last list stays, each net keeps its status and is marked STALE. Favorites added and edited through an in-page form; NetFinder weekly start times drive HAPPENING_NOW / UPCOMING / SCHEDULED. Tab buttons use default cursor (not pointer).
+28. Request gate on /api and the WebSocket (own page only, JSON bodies, size limits, JSON 404), manual-refresh throttles with a friendly sentence.
+29. Plain-language network errors; telnet feeds with keepalive, idle timeout and automatic reconnect with growing delay; spot validation; spots_backlog replay for a reloaded page; heardAt ages.
+30. Configure: first-run welcome, Save and Close / Cancel, validated saved settings, PC time zone default, source form validation, Restore default sources.
+31. HRD dupe check: default-path handling, validation, queued checks, plain driver messages; panel "As set in Configure" window and spot-mode mapping. QRZ: portable-call lookups, strict credential saving.
+32. Launcher with checks, wait-for-server, log files and README.txt for non-technical users.
 
 ## Active Nets
 
 Tab ID: `nets`. Label: `Active Nets`. Participates in custom tab ordering.
 
 **Sources:**
-- **NetLogger** (`https://www.netlogger.org/` with `https://netlogger.org/` fallback): scrapes HTML table of currently active nets. Confidence 1.00 (ACTIVE). Polls every 15 minutes. On failure: mark cached nets as STALE (confidence 0.60), keep showing them.
-- **NetFinder** (`https://netfinder.radio/`): scrapes scheduled nets. Confidence 0.80 (HAPPENING_NOW) / 0.75 (UPCOMING). Polls every 15 minutes. On failure: mark stale.
+- **NetLogger** (`https://www.netlogger.org/` with `https://netlogger.org/` fallback): scrapes HTML table of currently active nets. Confidence 1.00 (ACTIVE). Polls every 15 minutes.
+- **NetFinder** (`https://netfinder.radio/`): scrapes scheduled nets. Confidence 0.80 (HAPPENING_NOW) / 0.75 (UPCOMING and SCHEDULED). Polls every 15 minutes.
+
+Both: after a failed fetch the next try is at 1, 2, 5, 10 minutes (`nextFetchDelay`), then the normal interval. **Zero nets parsed is a failure**, not "no nets" ("No nets could be read from the page (page layout not recognized). Showing the last list that loaded." — `NET_LAYOUT_UNKNOWN_MSG`): the cache is kept.
+
+**Stale handling.** On failure the cached nets **keep their own status** and get `stale: true` (NetLogger confidence 0.60; NetFinder −0.10, floor 0.50; NetFinder's scheduled status is recomputed from its start time). Source health (`netSourceHealth`) is `OK`, `LOADING` (first fetch not done), `STALE` (an earlier list is still shown), `FAILED` (nothing has ever loaded) or `DISABLED`, with a plain error text. The browser lists stale nets in their normal sections with an amber STALE marker, shows one line saying the list is the last copy that loaded and why, and Source Health says STALE vs FAILED with the reason. The server sends `nets_refresh` to every new browser even when there are no nets, so a FAILED/STALE health is always visible.
 
 **Config file:** `nets-config.json` — settings + favorites array. Gitignored.
 
-**Net status values:** `ACTIVE`, `HAPPENING_NOW`, `UPCOMING`, `SCHEDULED`, `FAVORITE`, `STALE`, `UNKNOWN`
+**Net status values:** `ACTIVE`, `HAPPENING_NOW`, `UPCOMING`, `SCHEDULED`, `FAVORITE`, `UNKNOWN` (plus the `stale` flag; `STALE` as a status is only read from an older server's data).
 
-**Section layout:** Active Now section combines `ACTIVE` and `HAPPENING_NOW` nets (ACTIVE sorted first). Both show an identical green "ACTIVE" badge — `nets-status-happening` uses the same background/color as `nets-status-active`. Sections with no matching nets are hidden entirely — no empty table headers are displayed.
+**NetFinder schedule** (`netFinderStartMs`, `netStatusAt`): NetFinder writes a start as "19:30 UTC Monday" (a daily net: "19:30 UTC"; a full ISO date-time with `Z` is also read). The server works out the start of the occurrence running now or next (`startMs`, epoch ms; a net is assumed to last `NET_ASSUMED_LENGTH_MS` = 1 h) and sets the status: **HAPPENING_NOW** when it starts within `NET_STARTING_SOON_MS` (5 min) or began less than an hour ago; **UPCOMING** when it starts within `NET_UPCOMING_WINDOW_MS` (4 h); otherwise **SCHEDULED**. A time the parser cannot read is SCHEDULED — never "on the air".
+
+**Listing frequencies:** a listed number under `NET_FREQ_MHZ_BELOW` (1000) is MHz (3.961, 443.325), otherwise kHz (3930) — no net runs below 1000 kHz. The server sends `frequencyKhz`; the browser displays it as "3.970 MHz".
+
+**Section layout:** four sections, in order **Active Now**, **Coming Soon and Scheduled**, **Favorites**, **Source Health**. Active Now combines `ACTIVE` and `HAPPENING_NOW` nets (ACTIVE sorted first); both show an identical green "ACTIVE" badge — `nets-status-happening` uses the same background/color as `nets-status-active`. Coming Soon and Scheduled lists UPCOMING first, then SCHEDULED, each by next start (`startMs`). Sections with no matching nets are hidden entirely — no empty table headers. With nothing to show the tab says why ("No nets match the filters. Press Clear to see all N.", "The net lists could not be loaded — see Source Health below for the reason.", or "No nets are listed right now. Use + Add Favorite Net…"). The Status filter has All / Active Now / Coming Soon (UPCOMING and SCHEDULED) / Favorites / Stale; the Band, Mode and Search filters also apply to the Favorites section.
 
 **Merge rule:** same-name (+freq within 2 kHz) nets from different sources are merged; NetLogger wins for status/subscribers/elapsed.
 
-**Favorites:** User adds via "+ Add Favorite Net" button (prompt-based dialog). Stored as array in `nets-config.json`. Backend persists via POST `/api/nets/favorites`. Favorites shown in Favorites section even when not spotted by NetLogger/NetFinder.
+**Favorites:** a net is a favorite when its name matches a saved favorite — the full name, ignoring case, spaces and punctuation (never a prefix: a favorite named "Net" must not star unrelated nets) — and, when both give a frequency, the two are within `NET_FAVORITE_FREQ_TOLERANCE_KHZ` (5 kHz). **+ Add Favorite Net** is in the filter bar (always visible, also on a fresh install) and opens one small in-page form (`#netFavForm`): name required, frequency / band / mode / schedule / notes optional, limits 200 characters as on the server, plain validation (frequency must be a number such as "3.970 MHz" or "7204 kHz"; band is filled from the frequency when blank); Save / Cancel, and Escape or a click outside cancels — nothing is saved until Save succeeds. The same form edits a favorite. Stored as array in `nets-config.json`; backend persists via POST `/api/nets/favorites` (up to `NET_FAVORITES_MAX` = 200). Favorites shown in Favorites section even when not spotted by NetLogger/NetFinder.
 
-**Detail popup:** Clicking net name or row shows popup with all fields + Search Spots, Copy Freq, Favorite toggle, Open Website buttons.
+**Detail popup:** Clicking net name or row shows popup with all fields + Search Spots, Copy Freq ("Copied" shows on the button), Favorite toggle, Open Website buttons. The "Opened By" text (e.g. "KN6TCI-BRIAN - v3.1.7W") looks up only its leading callsign (`leadingCallsign`).
 
-**Search Spots action:** filters `spots[]` array for freq ±3 kHz + comment containing net name, injects into searchResults, switches to Search tab.
+**Search Spots action:** filters `spots[]` for frequency within `NET_SPOT_KHZ` (3 kHz) of the net — kHz from the server's `frequencyKhz`, or parsed from a favorite's typed text (`netFreqKhz`; without a unit, under 1000 is MHz) — or a comment containing the first 6 characters of the net name (name matches need at least 4 characters); results are the normal Search rows; switches to the Search tab.
 
 **Parsers are HTML scrapers** — if site layouts change, parser may return 0 nets. Console tab shows `[nets]` log lines for diagnosis.
 
 ## News Tab
 
-Tab ID: `news`. Label: `News`. Participates in custom tab ordering. Not tied to Connect: the backend fetches the feeds at startup and every 30 minutes (`NEWS_POLL_MS`), and sends the cached list to new WS clients.
+Tab ID: `news`. Label: `News`. Participates in custom tab ordering. Not tied to Connect: the backend fetches the feeds once the server is listening and every 30 minutes (`NEWS_POLL_MS`), and sends the cached list to new WS clients.
 
 **Sources** (`NEWS_FEEDS` in server.js — add a feed there, nothing else is needed):
 
@@ -827,12 +969,14 @@ Scores are recomputed every time the list is sent, so age is always current. Eac
 
 **Honest state:** a feed that fails keeps its last good copy and is flagged in red on its source line (`STALE`; `FAILED` when it never loaded) with the reason. A page that is not a readable feed is a failure, not an empty list.
 
-- WS message `news_refresh` `{ articles, lastRefresh, health }`
-- `POST /api/news/refresh` — `{ status: 'refreshing' }` or 429
+**Counts:** each feed's `health[].items` is the number of its articles in the list actually sent (after the 30-day cut-off and the re-issue collapse), so the source line agrees with what is listed; `health[].itemsRead` is how many articles the feed itself carried. A feed that failed is retried at 1, 2, 5, 10 minutes, then every 30 minutes.
+
+- WS message `news_refresh` `{ articles, lastRefresh, health }`, `health` = `[{ key, name, role, status, lastRefresh, items, itemsRead, error }]`
+- `POST /api/news/refresh` — `{ status: 'refreshing' }` or 429 (friendly throttle sentence)
 
 ## Contests Tab
 
-Tab ID: `contests`. Label: `Contests`. Participates in custom tab ordering. Not tied to Connect: fetched at startup and every 6 hours (`CONTEST_POLL_MS`); cached list sent to new WS clients.
+Tab ID: `contests`. Label: `Contests`. Participates in custom tab ordering. Not tied to Connect: fetched once the server is listening and every 6 hours (`CONTEST_POLL_MS`); a failed fetch is retried at 1, 2, 5, 10 minutes and then waits the normal interval again (never faster — the site asks not to be loaded unnecessarily); cached list sent to new WS clients.
 
 **Source: WA7BNM Contest Calendar**, its calendar-file (ICS) feed `https://www.contestcalendar.com/weeklycontcustom.php` (the iCal icon on the site's 8-day page). It covers the current 8-day contest week.
 
@@ -876,7 +1020,7 @@ Tab ID: `dmr`. Label: `DMR`. Participates in custom tab ordering. Not tied to Co
 
 **Honest state:** `health.status` is `IDLE`, `CONNECTING`, `OK` or `DOWN` (with the reason). A lost or silent stream (no data for `DMR_STALL_MS`) is reconnected with a growing delay (5 s to 5 min) and the tab's source line says in red that the lists are not live. Because counting starts when the tab is first opened, the source line says so until a full 15 minutes have been counted. Unreadable messages are counted and shown, never dropped silently.
 
-**Tab UI:** filter bar (My talkgroups only, Search, Clear, Add talkgroup by number) → **My Talkgroups** (starred, always listed) → **Talking Now** → **Busiest Talkgroups — Last 15 Minutes** → source line. Callsigns are clickable for QRZ / dupe check; stations with no registered callsign show as "ID nnnnnnn". Starred talkgroups are saved in the browser (localStorage `dxspots_dmr_favs`, max 100). All three tables have sortable columns (`data-dcol`, `dmrSortStates`, shared `makeSortHandler`): click cycles ascending → descending → built-in order. Built-in order: My Talkgroups on air first then talk time; Talking Now longest first; Busiest by talk time in the last 15 minutes, ties by number of transmissions. The lists redraw every 3 s; a redraw is held while the mouse button is down so a click always lands on the row that was pressed.
+**Tab UI:** filter bar (My talkgroups only, Search, Clear, Add talkgroup by number) → **My Talkgroups** (starred, always listed) → **Talking Now** → **Busiest Talkgroups — Last 15 Minutes** → source line. Callsigns are clickable for QRZ / dupe check; stations with no registered callsign show as "ID nnnnnnn". Starred talkgroups are saved in the browser (localStorage `dxspots_dmr_favs`, max 100). All three tables have sortable columns (`data-dcol`, `dmrSortStates`, shared `makeSortHandler`; the headers read "Talkgroup Name" and "Last Heard Station"): click cycles ascending → descending → built-in order. Built-in order: My Talkgroups on air first then talk time; Talking Now longest first; Busiest by talk time in the last 15 minutes, ties by number of transmissions. The lists redraw every 3 s; a redraw is held while the mouse button is down so a click always lands on the row that was pressed.
 
 **Search All** includes DMR: `GET /api/dmr/search?q=` returns stations heard on registered talkgroups in the last 15 minutes (talking now or finished), matched on callsign, name, talkgroup number or talkgroup name — one row per station and talkgroup, max 200. The browser adds them to the Search tab when the answer arrives. The stream only runs while the DMR tab is in use, so when it is closed the Search tab says DMR was not searched (`#searchDmrNote`) rather than showing an empty result as if nobody was heard.
 
