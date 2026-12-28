@@ -719,6 +719,24 @@
   .tab-btn { cursor: default; }
   .tab-btn.dragging { opacity: 0.35; cursor: grabbing; }
   .tab-btn.drag-over { box-shadow: -2px 0 0 0 #7eb8f7; }
+
+  /* FX3 */
+  /* Configure: first-run welcome, field messages, buttons that stay visible while the dialog scrolls */
+  #cfgWelcome { background: #13304a; border: 1px solid #2f6a9a; color: #e6e6e6; border-radius: 5px; padding: 10px 12px; margin-bottom: 14px; font-size: 13px; line-height: 1.45; }
+  .cfg-msg { font-size: 11px; color: #BFC7D5; margin: -6px 0 8px; line-height: 1.4; }
+  .cfg-msg:empty { display: none; }
+  .cfg-msg a { color: #7eb8f7; }
+  #cfgFooter {
+    position: sticky; bottom: -22px; z-index: 2; align-items: center;
+    margin: 16px -22px -22px; padding: 10px 22px 14px;
+    background: #1a1a2e; border-top: 1px solid #2a2a4a;
+  }
+  #cfgSaveMsg { flex: 1; font-size: 11px; line-height: 1.35; }
+  #btnClose { background: #1a3a1a; border-color: #3a7a3a; color: #a0e8a0; font-weight: 600; }
+  #btnClose:hover { background: #224422; }
+  #btnRestoreSources { margin-top: 6px; width: 100%; padding: 5px; font-size: 11px; color: #BFC7D5; }
+  /* Dupe panel: a message that is not a dupe result (refused callsign, dupe check off, server problem) */
+  #dupeStatusBadge.error { background: #3a2a10; color: #ffc870; border: 1px solid #7a5a20; }
 </style>
 </head>
 <body>
@@ -1491,11 +1509,12 @@
         <option>17m</option><option>15m</option><option>12m</option>
         <option>10m</option><option>6m</option><option>2m</option><option>70cm</option>
       </select>
-      <select id="dupeModeSel">
+      <select id="dupeModeSel" title="CW, Voice (SSB/AM/FM) or Digital (FT8, FT4, RTTY, PSK…)">
         <option value="">Any Mode</option>
         <option>CW</option><option>Voice</option><option>Digital</option>
       </select>
-      <select id="dupeWindowSel">
+      <select id="dupeWindowSel" title="Which contacts count as a dupe">
+        <option value="config" id="dupeWindowCfgOpt">As set in Configure</option>
         <option value="24h">24 hours</option>
         <option value="48h">48 hours</option>
         <option value="72h">72 hours</option>
@@ -1552,15 +1571,18 @@
 <div id="modalOverlay" class="hidden">
   <div id="modal">
     <h2>Configure</h2>
+    <div id="cfgWelcome" style="display:none"></div>
     <div class="field">
-      <label>Login Callsign</label>
-      <input type="text" id="cfgCallsign" placeholder="Your callsign" style="text-transform:uppercase">
+      <label for="cfgCallsign">Login Callsign</label>
+      <input type="text" id="cfgCallsign" placeholder="Your callsign" style="text-transform:uppercase" maxlength="20" autocomplete="off" spellcheck="false">
     </div>
+    <div id="cfgCallsignMsg" class="cfg-msg"></div>
     <h3>Home Station</h3>
     <div class="field">
-      <label>Home Callsign</label>
-      <input type="text" id="cfgHomeCall" placeholder="Your callsign" style="text-transform:uppercase">
+      <label for="cfgHomeCall">Home Callsign</label>
+      <input type="text" id="cfgHomeCall" placeholder="Same as Login Callsign" style="text-transform:uppercase" maxlength="20" autocomplete="off" spellcheck="false">
     </div>
+    <div id="cfgHomeCallMsg" class="cfg-msg"></div>
     <div class="field">
       <label>Home Grid</label>
       <input type="text" id="cfgHomeGrid" placeholder="EM84" style="text-transform:uppercase" maxlength="6">
@@ -1569,9 +1591,11 @@
     <div id="homeGridMsg" style="font-size:11px;color:#BFC7D5;margin:-4px 0 8px;min-height:14px">4 or 6 characters, e.g. FN20 or FN20vr. Needed for the RBN distance filters.</div>
     <h3>Clock Settings</h3>
     <div class="field">
-      <label>Time Zone</label>
-      <input type="text" id="cfgTimezone" placeholder="America/New_York">
+      <label for="cfgTimezone">Time Zone</label>
+      <input type="text" id="cfgTimezone" list="cfgTimezoneList" autocomplete="off" spellcheck="false">
+      <datalist id="cfgTimezoneList"></datalist>
     </div>
+    <div id="cfgTimezoneMsg" class="cfg-msg"></div>
     <div class="field">
       <label>Format</label>
       <select id="cfgClockFormat">
@@ -1584,6 +1608,7 @@
       <input type="checkbox" id="cfgQrzEnabled" style="accent-color:#7eb8f7;width:14px;height:14px;cursor:pointer;">
       <label for="cfgQrzEnabled" style="font-size:12px;color:#aaa;cursor:pointer;">Enable QRZ lookups</label>
     </div>
+    <div id="qrzEnableHint" class="cfg-msg"></div>
     <div class="field">
       <label>QRZ Username</label>
       <input type="text" id="cfgQrzUsername" placeholder="your callsign" autocomplete="off">
@@ -1606,6 +1631,7 @@
       <label>HRD Log Path</label>
       <input type="text" id="cfgDupePath" placeholder="C:\Users\…\HRD My Logbook.mdb" style="font-family:Consolas,monospace;font-size:11px;">
     </div>
+    <div id="cfgDupePathHint" class="cfg-msg"></div>
     <div class="field">
       <label>Dupe Window</label>
       <select id="cfgDupeWindow">
@@ -1618,7 +1644,7 @@
       </select>
     </div>
     <div id="cfgDupeCustomRow" style="display:none;gap:8px;margin-bottom:12px;align-items:center;">
-      <input type="number" id="cfgDupeCustomVal" value="7" min="1" style="width:60px;background:#1e1e1e;color:#e6e6e6;border:1px solid #333;border-radius:3px;padding:5px;">
+      <input type="number" id="cfgDupeCustomVal" value="7" min="1" max="3650" step="1" style="width:60px;background:#1e1e1e;color:#e6e6e6;border:1px solid #333;border-radius:3px;padding:5px;">
       <select id="cfgDupeCustomUnit" style="background:#1e1e1e;color:#e6e6e6;border:1px solid #333;border-radius:3px;padding:5px;">
         <option value="hours">Hours</option>
         <option value="days">Days</option>
@@ -1633,11 +1659,12 @@
     <h3>Spot Sources</h3>
     <div id="sourceList"></div>
     <button class="btn-add" id="btnAddSource">+ Add Source</button>
+    <button id="btnRestoreSources" type="button" title="Put back the standard list of spot sources">Restore default sources</button>
     <div id="sourceEditPanel" style="display:none">
       <h3 id="sourceEditTitle">Add Source</h3>
       <div class="field">
         <label>Display Name</label>
-        <input type="text" id="srcName" placeholder="IK4PKL">
+        <input type="text" id="srcName" placeholder="IK4PKL" maxlength="60">
       </div>
       <div class="field">
         <label>Type</label>
@@ -1656,19 +1683,24 @@
         <div class="field"><label>Port</label><input type="number" id="srcPort" placeholder="7300" min="1" max="65535"></div>
       </div>
       <div id="httpFields" style="display:none">
-        <div class="field"><label>URL</label><input type="text" id="srcUrl" placeholder="https://…"></div>
-        <div class="field"><label>Poll Interval (seconds)</label><input type="number" id="srcPollSeconds" placeholder="60" min="10" max="3600"></div>
+        <div class="field"><label>URL</label><input type="text" id="srcUrl" placeholder="https://…" maxlength="500"></div>
+        <div class="field"><label>Poll Interval (seconds, 30–86400)</label><input type="number" id="srcPollSeconds" placeholder="60" min="30" max="86400" step="1"></div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">
         <input type="checkbox" id="srcEnabled" checked style="accent-color:#7eb8f7;width:14px;height:14px;cursor:pointer;">
         <label for="srcEnabled" style="font-size:12px;color:#aaa;cursor:pointer;">Enabled</label>
       </div>
+      <div id="srcEditMsg" class="cfg-msg"></div>
       <div class="modal-row">
         <button id="btnSourceCancel">Cancel</button>
         <button id="btnSourceSave">Save Source</button>
       </div>
     </div>
-    <div class="modal-row"><button id="btnClose">Close</button></div>
+    <div class="modal-row" id="cfgFooter">
+      <span id="cfgSaveMsg"></span>
+      <button id="btnCfgCancel" type="button" title="Close without saving your changes">Cancel</button>
+      <button id="btnClose" type="button">Save and Close</button>
+    </div>
   </div>
 </div>
 
@@ -1691,7 +1723,8 @@
   // Source types the app no longer supports; saved sources of these types are dropped on load
   const RETIRED_SOURCE_TYPES = ['sota-api'];
 
-  const DEFAULT_TIMEZONE = 'America/New_York';
+  // The PC's own time zone; New York only if the browser cannot say
+  const DEFAULT_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
   const DEFAULT_CLOCKFMT = '12h';
   const SPOT_MAX_AGE_MS = 5 * 60 * 60 * 1000;
   const RBN_MAX_AGE_MS  = 1 * 60 * 60 * 1000;
@@ -2192,10 +2225,24 @@
 
   // --- Clocks ---
 
+  // A time zone name the browser can actually use ("America/Chicago"); "Central" or junk is not one.
+  const tzValidity = new Map();
+  function isValidTimeZone(tz) {
+    if (typeof tz !== 'string' || !tz.trim()) return false;
+    if (!tzValidity.has(tz)) {
+      let ok = true;
+      try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch (_) { ok = false; /* RangeError = unknown zone name; that is the answer */ }
+      tzValidity.set(tz, ok);
+    }
+    return tzValidity.get(tz);
+  }
+  // A damaged or unknown saved value falls back to the default instead of breaking the clock
   function loadClockSettings() {
+    const tz  = localStorage.getItem(KEY_TIMEZONE);
+    const fmt = localStorage.getItem(KEY_CLOCKFMT);
     return {
-      timezone: localStorage.getItem(KEY_TIMEZONE) || DEFAULT_TIMEZONE,
-      format:   localStorage.getItem(KEY_CLOCKFMT)  || DEFAULT_CLOCKFMT,
+      timezone: isValidTimeZone(tz) ? tz : DEFAULT_TIMEZONE,
+      format:   fmt === '12h' || fmt === '24h' ? fmt : DEFAULT_CLOCKFMT,
     };
   }
   function saveClockSettings(tz, fmt) {
@@ -2299,7 +2346,7 @@
     try {
       const saved = JSON.parse(localStorage.getItem(KEY_TAB_ORDER));
       if (!Array.isArray(saved)) return;
-      const valid   = saved.filter(id => TAB_DEFS[id]);
+      const valid   = saved.filter((id, i) => typeof id === 'string' && Object.prototype.hasOwnProperty.call(TAB_DEFS, id) && saved.indexOf(id) === i);
       const missing = DEFAULT_TAB_ORDER.filter(id => !valid.includes(id));
       tabOrder = [...valid, ...missing];
     } catch (e) {
@@ -2353,12 +2400,53 @@
 
   // --- Storage helpers ---
 
+  // Every loader below returns a usable value: browser storage can hold anything (an old version's
+  // format, a hand edit, a half-written value), and one bad entry must never stop the page or Configure.
+
+  // Same rule as CALLSIGN_RE in server.js: letters and digits, "/" and "-" allowed after the first character
+  const CALLSIGN_RE = /^[A-Z0-9][A-Z0-9\/\-]{1,19}$/;
+  const SOURCE_NAME_MAX_LENGTH = 60;      // as in server.js
+  const SOURCE_URL_MAX_LENGTH  = 500;
+  const MIN_POLL_SECONDS       = 30;      // as in server.js
+  const MAX_POLL_SECONDS       = 86400;   // as in server.js (24 hours)
+  const HOSTNAME_RE = /^[A-Za-z0-9]([A-Za-z0-9.\-]{0,251}[A-Za-z0-9])?$/;   // as in server.js
+
+  function readJson(key) {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return undefined;
+    try { return JSON.parse(raw); }
+    catch (e) { console.warn(`Saved setting ${key} could not be read; using the default:`, e.message); return undefined; }
+  }
+  // A plain { key: value } object, or {} when the saved value is anything else
+  function loadJsonObject(key) {
+    const v = readJson(key);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  }
+  // A saved source is usable when it has a name, a type and an address; anything else is dropped
+  function isUsableSource(s) {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return false;
+    if (typeof s.name !== 'string' || !s.name.trim() || typeof s.type !== 'string') return false;
+    return (typeof s.host === 'string' && s.host.trim() !== '' && Number.isInteger(Number(s.port)))
+        || (typeof s.url === 'string' && s.url.trim() !== '');
+  }
+
   function loadSources() {
     try {
-      let saved = JSON.parse(localStorage.getItem(KEY_SOURCES));
-      if (!saved || !Array.isArray(saved)) {
+      let saved = readJson(KEY_SOURCES);
+      if (!Array.isArray(saved)) {
         localStorage.setItem(KEY_SOURCES_VER, String(SOURCES_VER));
         return structuredClone(DEFAULT_SOURCES);
+      }
+      const usable = saved.filter(isUsableSource).map(s => ({ ...s, enabled: s.enabled === true }));
+      if (!usable.length) {
+        // Nothing readable is left: start again from the standard list rather than from nothing
+        localStorage.setItem(KEY_SOURCES, JSON.stringify(DEFAULT_SOURCES));
+        localStorage.setItem(KEY_SOURCES_VER, String(SOURCES_VER));
+        return structuredClone(DEFAULT_SOURCES);
+      }
+      if (usable.length !== saved.length || usable.some((s, i) => s.enabled !== saved[i].enabled)) {
+        saved = usable;
+        localStorage.setItem(KEY_SOURCES, JSON.stringify(saved));
       }
       const supported = saved.filter(s => s && !RETIRED_SOURCE_TYPES.includes(s.type));
       if (supported.length !== saved.length) {
@@ -2381,11 +2469,19 @@
     }
   }
   function saveSources(sources) { localStorage.setItem(KEY_SOURCES, JSON.stringify(sources)); }
-  function loadCallsign()       { return localStorage.getItem(KEY_CALLSIGN) || ''; }
-  function saveCallsign(cs)     { localStorage.setItem(KEY_CALLSIGN, cs); }
-  function loadHomeStation()    { return { call: localStorage.getItem(KEY_HOME_CALL)||'', grid: localStorage.getItem(KEY_HOME_GRID)||'' }; }
+  // A saved callsign that breaks the rule counts as "not set", so Configure asks for it again
+  function loadValidCall(key)   { const c = String(localStorage.getItem(key) || '').trim().toUpperCase(); return CALLSIGN_RE.test(c) ? c : ''; }
+  function loadCallsign()       { return loadValidCall(KEY_CALLSIGN); }
+  function saveCallsign(cs)     { if (cs) localStorage.setItem(KEY_CALLSIGN, cs); else localStorage.removeItem(KEY_CALLSIGN); }
+  function loadHomeStation()    {
+    const grid = String(localStorage.getItem(KEY_HOME_GRID) || '').trim();
+    return { call: loadValidCall(KEY_HOME_CALL), grid: GRID_RE.test(grid) ? grid.toUpperCase() : '' };
+  }
   function saveHomeStation(c,g) { localStorage.setItem(KEY_HOME_CALL, c); localStorage.setItem(KEY_HOME_GRID, g); }
-  function loadRbnFavorites()   { try { return JSON.parse(localStorage.getItem(KEY_RBN_FAVS))||[]; } catch { return []; } }
+  function loadRbnFavorites()   {
+    const v = readJson(KEY_RBN_FAVS);
+    return Array.isArray(v) ? v.filter(s => typeof s === 'string').map(s => s.trim().toUpperCase()).filter(Boolean) : [];
+  }
   function saveRbnFavorites(a)  { localStorage.setItem(KEY_RBN_FAVS, JSON.stringify(a)); }
 
   // --- Skimmer utilities ---
@@ -3238,7 +3334,9 @@
     } catch (e) { return { reason: `QRZ lookup failed (${e.message})` }; }
   }
 
-  async function ensureHomeGrid() {
+  // askUser:false (page start) only tries the silent QRZ fill; Configure is opened for the grid
+  // only when the user picks a distance filter without one.
+  async function ensureHomeGrid({ askUser = true } = {}) {
     const hs = loadHomeStation();
     if (GRID_RE.test(hs.grid)) return true;
     if (homeGridBusy) return false;
@@ -3252,10 +3350,10 @@
         renderRbnTable();
         return true;
       }
-      if (!homeGridPrompted) {
+      if (askUser && !homeGridPrompted) {
         homeGridPrompted = true;
-        openModal();
-        setHomeGridMsg(`Please enter your Home Grid Square — ${res.reason}.`, '#ffb74d');
+        if (!isConfigureOpen()) openModal();   // never reset what the user is typing in an open Configure
+        setHomeGridMsg(`The RBN distance filters need your Home Grid Square — please type it here (${res.reason}).`, '#ffb74d');
         document.getElementById('cfgHomeGrid').focus();
       }
       return false;
@@ -3317,23 +3415,52 @@
 
   const KEY_DUPE_FILTERS = 'dxspots_dupe_filters';
 
-  function loadDupeFilters() {
-    try { return JSON.parse(localStorage.getItem(KEY_DUPE_FILTERS)) || {}; } catch (_) { return {}; }
-  }
+  function loadDupeFilters() { return loadJsonObject(KEY_DUPE_FILTERS); }
 
+  // The window is saved as "window" (older versions saved "windowType" on every change, which pinned
+  // the panel to 24 hours and hid the Configure setting; that old value is deliberately not read).
   function saveDupeFilters() {
     localStorage.setItem(KEY_DUPE_FILTERS, JSON.stringify({
-      band:       document.getElementById('dupeBandSel').value,
-      mode:       document.getElementById('dupeModeSel').value,
-      windowType: document.getElementById('dupeWindowSel').value,
+      band:   document.getElementById('dupeBandSel').value,
+      mode:   document.getElementById('dupeModeSel').value,
+      window: document.getElementById('dupeWindowSel').value,
     }));
+  }
+
+  // Set a select only to a value it offers (a stale or damaged value would leave it blank)
+  function setSelectIfOffered(sel, value) {
+    if (typeof value === 'string' && [...sel.options].some(o => o.value === value)) { sel.value = value; return true; }
+    return false;
   }
 
   function restoreDupeFilters() {
     const f = loadDupeFilters();
-    if (f.band       !== undefined) document.getElementById('dupeBandSel').value   = f.band;
-    if (f.mode       !== undefined) document.getElementById('dupeModeSel').value   = f.mode;
-    if (f.windowType !== undefined) document.getElementById('dupeWindowSel').value = f.windowType;
+    setSelectIfOffered(document.getElementById('dupeBandSel'),   f.band);
+    setSelectIfOffered(document.getElementById('dupeModeSel'),   f.mode);
+    if (!setSelectIfOffered(document.getElementById('dupeWindowSel'), f.window)) document.getElementById('dupeWindowSel').value = 'config';
+  }
+
+  // A spot's mode -> the dupe check's mode group (same grouping as the server's HRD mode map).
+  // Unknown modes check against any mode rather than guessing.
+  function dupeModeGroup(mode) {
+    const m = String(mode || '').trim().toUpperCase();
+    if (m === 'CW') return 'CW';
+    if (/^(VOICE|SSB|USB|LSB|AM|FM|PHONE|DSTAR|D-STAR)$/.test(m)) return 'Voice';
+    if (/^(DIGITAL|DIGI|FT8|FT4|RTTY|PSK\d*|JS8)$/.test(m)) return 'Digital';
+    return '';
+  }
+
+  // Plain-English dupe window from the settings as GET /api/dupe-config reports them
+  const DUPE_WINDOW_TEXT = { '24h': 'last 24 hours', '48h': 'last 48 hours', '72h': 'last 72 hours', '1w': 'last 1 week', 'ever': 'ever' };
+  function dupeWindowText(cfg) {
+    if (cfg.windowType === 'custom') return `last ${cfg.customValue} ${cfg.customUnit}`;
+    return DUPE_WINDOW_TEXT[cfg.windowType] || DUPE_WINDOW_TEXT['24h'];
+  }
+  // cfg.windowText ("in the last 3 days" / "ever") is used when the server sends it
+  function setDupeConfigWindowLabel(cfg) {
+    const text = typeof cfg.windowText === 'string' && cfg.windowText.trim()
+      ? cfg.windowText.trim().replace(/^in the /i, '') : dupeWindowText(cfg);
+    document.getElementById('dupeWindowCfgOpt').textContent = `As set in Configure (${text})`;
   }
 
   function syncDupeToggle(enabled) {
@@ -3351,14 +3478,9 @@
       if (!r.ok) return;
       const d = await r.json();
       const prev = dupeEnabled;
-      dupeEnabled = Boolean(d.enabled);
+      dupeEnabled = d.enabled === true;
       syncDupeToggle(dupeEnabled);
-      // Sync window selector to server default only if the user hasn't saved a preference
-      const saved = loadDupeFilters();
-      if (!saved.windowType) {
-        const sel = document.getElementById('dupeWindowSel');
-        if (sel && ['24h','48h','72h','1w','ever'].includes(d.windowType)) sel.value = d.windowType;
-      }
+      setDupeConfigWindowLabel(d);
       if (dupeEnabled !== prev) {
         renderTable(); renderPotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable();
       }
@@ -3411,55 +3533,91 @@
     tbody.appendChild(frag);
   }
 
+  // Keep the panel's title bar on screen (it is the only handle to move it back)
+  function clampDupePanel() {
+    const panel = document.getElementById('dupePanel');
+    if (panel.classList.contains('hidden') || !panel.style.left) return;   // still in its default corner
+    const rect = panel.getBoundingClientRect();
+    const header = document.getElementById('dupePanelHeader').offsetHeight || 40;
+    const left = Math.min(Math.max(0, rect.left), Math.max(0, window.innerWidth  - rect.width));
+    const top  = Math.min(Math.max(0, rect.top),  Math.max(0, window.innerHeight - header));
+    panel.style.left = left + 'px';
+    panel.style.top  = top  + 'px';
+  }
+  function showDupePanel() {
+    document.getElementById('dupePanel').classList.remove('hidden');
+    clampDupePanel();
+  }
+
+  const DUPE_OFF_TEXT = 'Dupe checking is turned off. Tick Dupe Mode (top of the window) or enable it in Configure.';
+  let dupeCheckSeq = 0;   // a newer check makes the answer of an older one irrelevant
+
   async function doDupeCheck(call, band, mode) {
-    if (!call) return;
     call = baseCallsign(call);
     if (!call) return;
-
-    // Pre-fill dropdowns from spot context, then always read back from them
-    if (band !== undefined) document.getElementById('dupeBandSel').value = band || '';
-    if (mode !== undefined) document.getElementById('dupeModeSel').value = mode || '';
     document.getElementById('dupeManualCall').value = call;
 
+    // Pre-fill dropdowns from the spot that was clicked, then always read back from them
+    if (band !== undefined && !setSelectIfOffered(document.getElementById('dupeBandSel'), band || '')) document.getElementById('dupeBandSel').value = '';
+    if (mode !== undefined) document.getElementById('dupeModeSel').value = dupeModeGroup(mode);
     const effectiveBand = document.getElementById('dupeBandSel').value;
     const effectiveMode = document.getElementById('dupeModeSel').value;
-    const windowType    = document.getElementById('dupeWindowSel').value;
+    const windowSel     = document.getElementById('dupeWindowSel').value;
 
-    const panel = document.getElementById('dupePanel');
     document.getElementById('dupePanelTitle').textContent = `Dupe Mode — ${call}`;
     document.getElementById('dupeQrzSection').style.display = 'none';
     document.getElementById('dupeContactsBody').innerHTML = '';
-    showDupeStatus('Looking up…', 'loading');
-    panel.classList.remove('hidden');
+    showDupePanel();
+
+    if (!CALLSIGN_RE.test(call)) { showDupeStatus('That does not look like a callsign.', 'error'); return; }
+    if (!dupeEnabled)            { showDupeStatus(DUPE_OFF_TEXT, 'error'); return; }
+
+    const seq = ++dupeCheckSeq;
+    const btn = document.getElementById('btnDupeManual');
+    btn.disabled = true;
+    showDupeStatus(`Checking your HRD logbook for ${call}…`, 'loading');
+
+    // "As set in Configure" sends no window: the server then applies the saved Dupe Window
+    const body = { call, band: effectiveBand, mode: effectiveMode };
+    if (windowSel !== 'config') body.windowType = windowSel;
 
     // Run QRZ and dupe-check in parallel
     const [dupeResult, qrzData] = await Promise.all([
-      (async () => {
-        try {
-          const r = await fetch('/api/dupe-check', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ call, band: effectiveBand, mode: effectiveMode, windowType }),
-          });
-          return await r.json();
-        } catch (e) { return { error: e.message }; }
-      })(),
+      postJson('/api/dupe-check', body).catch(e => ({
+        error: e instanceof TypeError ? 'Spot On\'s server is not running. Close this tab and start Spot On again.' : e.message,
+      })),
       (async () => {
         if (!qrzEnabled) return null;
         try {
           const r = await fetch(`/api/qrz/lookup?call=${encodeURIComponent(call)}`);
           return r.ok ? await r.json() : null;
-        } catch (_) { return null; }
+        } catch (e) { console.warn('QRZ details for the dupe panel are not available:', e.message); return null; }
       })(),
     ]);
+    if (seq !== dupeCheckSeq) return;
+    btn.disabled = false;
 
     if (dupeResult.error) {
-      showDupeStatus('Error: ' + dupeResult.error, 'loading');
+      showDupeStatus(/disabled/i.test(dupeResult.error) ? DUPE_OFF_TEXT : dupeResult.error, 'error');
     } else {
       const cls = dupeResult.hasDupe ? 'dupe' : dupeResult.workedBefore ? 'worked' : 'not-dupe';
-      showDupeStatus(dupeResult.statusMsg, cls);
+      showDupeStatus(dupeStatusText(call, effectiveBand, effectiveMode, dupeResult), cls);
       renderDupeContacts(dupeResult.contacts || []);
     }
     renderDupeQrz(qrzData);
+  }
+
+  // Badge wording. The window comes from the server's answer: windowText ("in the last 3 days",
+  // "ever") when it sends one, else an older server's windowLabel ("last 24 hours", "ever").
+  function dupeStatusText(call, band, mode, d) {
+    let win = typeof d.windowText === 'string' && d.windowText.trim() ? d.windowText.trim()
+            : typeof d.windowLabel === 'string' && d.windowLabel.trim() ? d.windowLabel.trim() : '';
+    if (win && win !== 'ever' && !/^(in|within|during|over)\b/i.test(win)) win = 'in the ' + win;
+    const what = `${band || 'any band'} ${mode || 'any mode'}`;
+    if (d.hasDupe)      return win === 'ever' ? `DUPE: ${call} already worked on ${what} (any earlier contact counts)`
+                                              : `DUPE: ${call} already worked on ${what} ${win}`.trim();
+    if (d.workedBefore) return `WORKED BEFORE: ${call} worked on ${what}, but not ${win}`.trim();
+    return `NOT A DUPE: no ${call} contact on ${what} ${win}`.trim();
   }
 
   async function doParkLookup(ref) {
@@ -3600,7 +3758,7 @@
   }
 
   function loadWorked() {
-    try { return JSON.parse(localStorage.getItem(KEY_COLONIES_WORKED)) || {}; } catch (_) { return {}; }
+    return loadJsonObject(KEY_COLONIES_WORKED);
   }
   function saveWorked(w) { localStorage.setItem(KEY_COLONIES_WORKED, JSON.stringify(w)); }
   function workedKey(call, awardMode) { return `${call}:${awardMode}`; }
@@ -3772,7 +3930,7 @@
     return null;
   }
 
-  function loadFdWorked()  { try { return JSON.parse(localStorage.getItem(KEY_FD_WORKED)) || {}; } catch (_) { return {}; } }
+  function loadFdWorked()  { return loadJsonObject(KEY_FD_WORKED); }
   function saveFdWorked(w) { localStorage.setItem(KEY_FD_WORKED, JSON.stringify(w)); }
 
   // Remove worked-state entries for section codes no longer in the official list.
@@ -5262,6 +5420,7 @@
     document.getElementById('srcPollSeconds').value = src ? (src.pollSeconds || 60) : 60;
     document.getElementById('srcEnabled').checked   = src ? src.enabled : true;
     toggleSourceTypeFields(src ? src.type : 'telnet');
+    document.getElementById('srcEditMsg').textContent = '';
     document.getElementById('sourceEditPanel').style.display = 'block';
     document.getElementById('srcName').focus();
   }
@@ -5270,28 +5429,49 @@
     editingSourceIdx = null;
   }
 
+  // Same checks as the server's sanitizeSource, so a source that saves here also starts at Connect
+  function sourceFormProblem(field, text) {
+    const msg = document.getElementById('srcEditMsg');
+    msg.textContent = text; msg.style.color = '#ff8a80';
+    document.getElementById(field).focus();
+  }
   function saveSourceEdit() {
     const name    = document.getElementById('srcName').value.trim();
     const type    = document.getElementById('srcType').value;
     const enabled = document.getElementById('srcEnabled').checked;
-    if (!name) { alert('Name is required.'); return; }
+    if (!name) return sourceFormProblem('srcName', 'Type a name for this source.');
+    if (name.length > SOURCE_NAME_MAX_LENGTH) return sourceFormProblem('srcName', `Keep the name to ${SOURCE_NAME_MAX_LENGTH} characters or fewer.`);
     const meta = SOURCE_TYPE_META[type] || {};
     let srcObj;
     if (meta.hasHost) {
-      const host = document.getElementById('srcHost').value.trim();
-      const port = parseInt(document.getElementById('srcPort').value.trim(), 10);
-      if (!host) { alert('Host is required.'); return; }
-      if (isNaN(port) || port < 1 || port > 65535) { alert('Port must be 1–65535.'); return; }
+      const host    = document.getElementById('srcHost').value.trim();
+      const portTxt = document.getElementById('srcPort').value.trim();
+      const port    = Number(portTxt);
+      if (!host) return sourceFormProblem('srcHost', 'Type the server name, e.g. dxc.example.org.');
+      if (!HOSTNAME_RE.test(host)) return sourceFormProblem('srcHost', 'The host must be just the server name or number, e.g. dxc.example.org — no spaces and no "http://".');
+      if (!/^\d+$/.test(portTxt) || port < 1 || port > 65535) return sourceFormProblem('srcPort', 'The port must be a whole number from 1 to 65535, e.g. 7300.');
       srcObj = { name, type, host, port, enabled, isDefault: false };
     } else {
-      const url         = document.getElementById('srcUrl').value.trim();
-      const pollSeconds = parseInt(document.getElementById('srcPollSeconds').value.trim(), 10) || 60;
-      if (!url) { alert('URL is required.'); return; }
+      const url     = document.getElementById('srcUrl').value.trim();
+      const pollTxt = document.getElementById('srcPollSeconds').value.trim();
+      const pollSeconds = pollTxt === '' ? 60 : Number(pollTxt);
+      if (!url) return sourceFormProblem('srcUrl', 'Type the web address, starting with http:// or https://.');
+      if (url.length > SOURCE_URL_MAX_LENGTH) return sourceFormProblem('srcUrl', `That web address is too long (more than ${SOURCE_URL_MAX_LENGTH} characters).`);
+      let urlOk = /^https?:\/\/\S+$/i.test(url);
+      if (urlOk) { try { new URL(url); } catch (_) { urlOk = false; /* not a parseable address: reported just below */ } }
+      if (!urlOk) return sourceFormProblem('srcUrl', 'The web address must start with http:// or https:// and contain no spaces.');
+      if (!Number.isInteger(pollSeconds) || pollSeconds < MIN_POLL_SECONDS || pollSeconds > MAX_POLL_SECONDS) {
+        return sourceFormProblem('srcPollSeconds', `The poll interval must be a whole number of seconds from ${MIN_POLL_SECONDS} to ${MAX_POLL_SECONDS} (24 hours).`);
+      }
       srcObj = { name, type, url, pollSeconds, enabled, isDefault: false };
     }
     const sources = loadSources();
+    // The server tells sources apart by name, so two with the same name would collide
+    const key = name.toLowerCase();
+    if (sources.some((s, i) => i !== editingSourceIdx && String(s.name).trim().toLowerCase() === key)) {
+      return sourceFormProblem('srcName', `A source named "${name}" already exists. Choose a different name.`);
+    }
     if (editingSourceIdx === null) {
-      if (sources.some(s => s.name === name)) { alert(`A source named "${name}" already exists.`); return; }
       if (!sources.length) srcObj.isDefault = true;
       sources.push(srcObj);
     } else {
@@ -5301,61 +5481,170 @@
     saveSources(sources); closeSourceEditPanel(); renderSourceList();
   }
 
-  function openModal() {
+  function restoreDefaultSources() {
+    if (!confirm('Put back the standard list of spot sources?\n\nSources you added or changed will be replaced. (Nothing is lost until you press Save and Close — Cancel undoes it.)')) return;
+    saveSources(structuredClone(DEFAULT_SOURCES));
+    localStorage.setItem(KEY_SOURCES_VER, String(SOURCES_VER));
+    closeSourceEditPanel(); renderSourceList();
+  }
+
+  // --- Configure dialog ---
+  // "Save and Close" checks every field first and saves nothing unless all are valid; "Cancel",
+  // Escape and a click outside the dialog close it without saving (source-list changes are undone too).
+
+  const WELCOME_TEXT     = 'Welcome to Spot On. Type your callsign, then press Save and Close and press Connect.';
+  const SERVER_DOWN_TEXT = "Spot On's server is not running. Close this tab and start Spot On again.";
+  let cfgSourcesSnapshot = null;   // { list, ver } as stored when Configure opened
+  let cfgQrzConfigured   = false;  // a QRZ login is stored on the server
+  let cfgDupeDefaultPath = '';     // defaultMdbPath from GET /api/dupe-config ('' = server does not report one)
+
+  function isConfigureOpen() { return !document.getElementById('modalOverlay').classList.contains('hidden'); }
+
+  function setCfgMsg(id, text, color) {
+    const el = document.getElementById(id);
+    el.textContent = text || ''; el.style.color = color || '#BFC7D5';
+  }
+  function clearCfgMsgs() {
+    ['cfgCallsignMsg', 'cfgHomeCallMsg', 'cfgTimezoneMsg', 'cfgSaveMsg'].forEach(id => setCfgMsg(id, ''));
+    setHomeGridMsg(HOME_GRID_HINT);
+  }
+
+  // Suggestions for the Time Zone box: every zone name this browser knows
+  function fillTimezoneList() {
+    const list = document.getElementById('cfgTimezoneList');
+    if (list.childElementCount || typeof Intl.supportedValuesOf !== 'function') return;
+    let zones = [];
+    try { zones = Intl.supportedValuesOf('timeZone'); }
+    catch (e) { console.warn('Time zone suggestions not available; a typed zone is still checked:', e.message); }
+    const frag = document.createDocumentFragment();
+    for (const z of zones) { const o = document.createElement('option'); o.value = z; frag.appendChild(o); }
+    list.appendChild(frag);
+  }
+
+  function updateQrzHint() {
+    const on = document.getElementById('cfgQrzEnabled').checked;
+    setCfgMsg('qrzEnableHint', on && !cfgQrzConfigured
+      ? 'Lookups are switched on, but no QRZ login is saved — type your QRZ username and password below and press Save Credentials.' : '', '#ffb74d');
+  }
+
+  // Under the HRD Log Path: which file is used when the box is empty, and a way back to it
+  function updateDupePathHint() {
+    const el = document.getElementById('cfgDupePathHint');
+    if (!cfgDupeDefaultPath) { el.textContent = 'Full path of your HRD logbook file (.mdb).'; el.style.color = '#BFC7D5'; return; }
+    const typed = document.getElementById('cfgDupePath').value.trim();
+    el.style.color = '#BFC7D5';
+    el.innerHTML = typed === '' || typed.toLowerCase() === cfgDupeDefaultPath.toLowerCase()
+      ? `Using the default logbook: ${esc(cfgDupeDefaultPath)}`
+      : `Default: ${esc(cfgDupeDefaultPath)} — <a href="#" id="lnkDupeUseDefault">Use default</a>`;
+  }
+
+  function openModal({ welcome = '', focus = '' } = {}) {
+    loadSources();   // first, so any clean-up of the saved list is part of the snapshot
+    cfgSourcesSnapshot = { list: localStorage.getItem(KEY_SOURCES), ver: localStorage.getItem(KEY_SOURCES_VER) };
+    const welcomeEl = document.getElementById('cfgWelcome');
+    welcomeEl.textContent = welcome; welcomeEl.style.display = welcome ? 'block' : 'none';
+    clearCfgMsgs();
     document.getElementById('cfgCallsign').value = loadCallsign();
     const hs = loadHomeStation();
     document.getElementById('cfgHomeCall').value = hs.call;
     document.getElementById('cfgHomeGrid').value = hs.grid;
     setHomeGridMsg(HOME_GRID_HINT);
     document.getElementById('cfgRbnFavorites').value = loadRbnFavorites().join('\n');
-    const { timezone, format } = loadClockSettings();
-    document.getElementById('cfgTimezone').value    = timezone;
+    fillTimezoneList();
+    const { format } = loadClockSettings();
+    const savedTz = localStorage.getItem(KEY_TIMEZONE);
+    document.getElementById('cfgTimezone').value       = isValidTimeZone(savedTz) ? savedTz : '';
+    document.getElementById('cfgTimezone').placeholder = DEFAULT_TIMEZONE;
+    setCfgMsg('cfgTimezoneMsg', `Leave empty to use this PC's time zone (${DEFAULT_TIMEZONE}).`);
     document.getElementById('cfgClockFormat').value = format;
     document.getElementById('cfgQrzUsername').value = '';
     document.getElementById('cfgQrzPassword').value = '';
     document.getElementById('qrzMsg').textContent   = '';
     document.getElementById('qrzMsg').style.color   = '#888';
+    setCfgMsg('qrzEnableHint', '');
     fetch('/api/qrz/status').then(r => r.json()).then(({ enabled, configured }) => {
-      document.getElementById('cfgQrzEnabled').checked = enabled;
-      document.getElementById('qrzMsg').textContent = configured
+      cfgQrzConfigured = configured === true;
+      document.getElementById('cfgQrzEnabled').checked = enabled === true;
+      document.getElementById('qrzMsg').textContent = cfgQrzConfigured
         ? 'Credentials stored. Leave password blank to keep current.' : 'No credentials stored yet.';
+      updateQrzHint();
     }).catch(e => {
       document.getElementById('qrzMsg').textContent = 'Could not read QRZ settings from the server: ' + e.message;
       document.getElementById('qrzMsg').style.color = '#ff6666';
     });
     fetch('/api/dupe-config').then(r => r.json()).then(d => {
-      document.getElementById('cfgDupeEnabled').checked = Boolean(d.enabled);
-      document.getElementById('cfgDupePath').value = d.mdbPath || '';
-      document.getElementById('cfgDupeWindow').value = d.windowType || '24h';
+      cfgDupeDefaultPath = typeof d.defaultMdbPath === 'string' ? d.defaultMdbPath.trim() : '';
+      document.getElementById('cfgDupeEnabled').checked = d.enabled === true;
+      document.getElementById('cfgDupePath').value = typeof d.mdbPath === 'string' ? d.mdbPath : '';
+      document.getElementById('cfgDupePath').placeholder = cfgDupeDefaultPath || 'C:\\Users\\…\\HRD My Logbook.mdb';
+      if (!setSelectIfOffered(document.getElementById('cfgDupeWindow'), d.windowType)) document.getElementById('cfgDupeWindow').value = '24h';
       document.getElementById('cfgDupeCustomVal').value = d.customValue || 7;
-      document.getElementById('cfgDupeCustomUnit').value = d.customUnit || 'days';
+      if (!setSelectIfOffered(document.getElementById('cfgDupeCustomUnit'), d.customUnit)) document.getElementById('cfgDupeCustomUnit').value = 'days';
       document.getElementById('cfgDupeCustomRow').style.display = d.windowType === 'custom' ? 'flex' : 'none';
-      document.getElementById('dupeMsg').textContent = '';
+      updateDupePathHint();
+      setDupeConfigWindowLabel(d);
+      // The server could not read its saved settings file and is using defaults: say so
+      const warning = typeof d.configWarning === 'string' ? d.configWarning.trim() : '';
+      document.getElementById('dupeMsg').textContent = warning;
+      document.getElementById('dupeMsg').style.color = '#ffb74d';
     }).catch(e => {
       document.getElementById('dupeMsg').textContent = 'Could not read dupe-check settings from the server: ' + e.message;
       document.getElementById('dupeMsg').style.color = '#ff6666';
     });
     renderSourceList(); closeSourceEditPanel();
     document.getElementById('modalOverlay').classList.remove('hidden');
+    document.getElementById('modal').scrollTop = 0;
+    if (focus) document.getElementById(focus).focus();
   }
+
+  // Save and Close. Returns true when everything was valid and saved.
   function closeModal() {
+    if (!isConfigureOpen()) return false;   // never save a form that is not on screen
+    clearCfgMsgs();
+    const refuse = (msgId, inputId, text) => {
+      if (msgId === 'homeGridMsg') setHomeGridMsg(text, '#ff6b6b'); else setCfgMsg(msgId, text, '#ff6b6b');
+      setCfgMsg('cfgSaveMsg', 'Nothing was saved yet — please correct the line shown in red.', '#ff6b6b');
+      document.getElementById(inputId).focus();
+      return false;
+    };
+    const callRule = 'Use letters and digits only, e.g. W1AW (W1AW/P is fine too).';
     const cs = document.getElementById('cfgCallsign').value.trim().toUpperCase();
-    if (cs) saveCallsign(cs);
+    if (cs && !CALLSIGN_RE.test(cs)) return refuse('cfgCallsignMsg', 'cfgCallsign', `"${cs}" does not look like a callsign. ${callRule}`);
     const homeCall = document.getElementById('cfgHomeCall').value.trim().toUpperCase();
+    if (homeCall && !CALLSIGN_RE.test(homeCall)) return refuse('cfgHomeCallMsg', 'cfgHomeCall', `"${homeCall}" does not look like a callsign. ${callRule}`);
     const homeGrid = document.getElementById('cfgHomeGrid').value.trim().toUpperCase();
     if (homeGrid && !GRID_RE.test(homeGrid)) {
-      setHomeGridMsg(`"${homeGrid}" is not a grid square. Use 4 or 6 characters such as FN20 or FN20VR, or leave it blank.`, '#ff6b6b');
-      document.getElementById('cfgHomeGrid').focus();
-      return;   // keep Configure open until it is fixed
+      return refuse('homeGridMsg', 'cfgHomeGrid', `"${homeGrid}" is not a grid square. Use 4 or 6 characters such as FN20 or FN20VR, or leave it blank.`);
     }
+    const tzTyped = document.getElementById('cfgTimezone').value.trim();
+    const tz = tzTyped || DEFAULT_TIMEZONE;
+    if (!isValidTimeZone(tz)) {
+      return refuse('cfgTimezoneMsg', 'cfgTimezone', `"${tzTyped}" is not a time zone name. Start typing a city and pick from the list, e.g. America/Chicago — or leave it empty for this PC's zone.`);
+    }
+
+    // Everything is valid: save it all
+    saveCallsign(cs);
     saveHomeStation(homeCall, homeGrid);
-    renderRbnTable();
     const favsRaw = document.getElementById('cfgRbnFavorites').value;
-    const favs = favsRaw.split(/[\n,]+/).map(s => s.trim().toUpperCase()).filter(Boolean);
-    saveRbnFavorites(favs);
-    const tz  = document.getElementById('cfgTimezone').value.trim() || DEFAULT_TIMEZONE;
-    const fmt = document.getElementById('cfgClockFormat').value;
-    saveClockSettings(tz, fmt); updateClocks();
+    saveRbnFavorites(favsRaw.split(/[\n,]+/).map(s => s.trim().toUpperCase()).filter(Boolean));
+    saveClockSettings(tzTyped, document.getElementById('cfgClockFormat').value);   // empty = follow the PC's zone
+    updateClocks();
+    renderRbnTable();
+    cfgSourcesSnapshot = null;
+    document.getElementById('modalOverlay').classList.add('hidden');
+    closeSourceEditPanel();
+    return true;
+  }
+
+  // Cancel: close without saving; source-list edits made while open are put back
+  function cancelModal() {
+    if (!isConfigureOpen()) return;
+    if (cfgSourcesSnapshot) {
+      const { list, ver } = cfgSourcesSnapshot;
+      if (list === null) localStorage.removeItem(KEY_SOURCES); else localStorage.setItem(KEY_SOURCES, list);
+      if (ver === null) localStorage.removeItem(KEY_SOURCES_VER); else localStorage.setItem(KEY_SOURCES_VER, ver);
+      cfgSourcesSnapshot = null;
+    }
     document.getElementById('modalOverlay').classList.add('hidden');
     closeSourceEditPanel();
   }
@@ -5363,17 +5652,17 @@
   // --- Connect / Disconnect ---
 
   async function doConnect() {
+    // The page keeps a live link to its server; without it a request can only fail
+    if (!ws || ws.readyState !== WebSocket.OPEN) { alert(SERVER_DOWN_TEXT); return; }
     const callsign = loadCallsign();
-    if (!callsign) { alert('No callsign configured. Click Configure first.'); return; }
+    if (!callsign) { openModal({ welcome: WELCOME_TEXT, focus: 'cfgCallsign' }); return; }
     const sources = loadSources().filter(s => s.enabled && s.type !== 'rbn-telnet');
-    if (!sources.length) { alert('No sources enabled. Click Configure to enable at least one non-RBN source.'); return; }
+    if (!sources.length) { alert('No spot sources are switched on. Open Configure and tick at least one source under "Spot Sources" (RBN feeds are started from the RBN tab).'); return; }
     try {
-      const resp = await fetch('/api/connect', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ callsign, sources }),
-      });
-      if (!resp.ok) { const err = await resp.json(); alert('Connect failed: ' + (err.error || resp.statusText)); }
-    } catch (e) { alert('Connect error: ' + e.message); }
+      await postJson('/api/connect', { callsign, sources });
+    } catch (e) {
+      alert(e instanceof TypeError ? SERVER_DOWN_TEXT : 'Spot On could not connect: ' + e.message);
+    }
   }
   async function doDisconnect() {
     try { await fetch('/api/disconnect', { method: 'POST' }); }
@@ -5382,8 +5671,18 @@
 
   // --- Event wiring ---
 
-  document.getElementById('btnConfigure').addEventListener('click', openModal);
+  document.getElementById('btnConfigure').addEventListener('click', () => openModal());
   document.getElementById('btnClose').addEventListener('click', closeModal);
+  document.getElementById('btnCfgCancel').addEventListener('click', cancelModal);
+  document.getElementById('btnRestoreSources').addEventListener('click', restoreDefaultSources);
+  document.getElementById('cfgQrzEnabled').addEventListener('change', updateQrzHint);
+  document.getElementById('cfgDupePath').addEventListener('input', updateDupePathHint);
+  document.getElementById('cfgDupePathHint').addEventListener('click', e => {
+    if (e.target.id !== 'lnkDupeUseDefault') return;
+    e.preventDefault();
+    document.getElementById('cfgDupePath').value = '';   // empty = the server's default logbook
+    updateDupePathHint();
+  });
   document.getElementById('btnConnect').addEventListener('click', doConnect);
   document.getElementById('btnDisconnect').addEventListener('click', doDisconnect);
   document.getElementById('btnAddSource').addEventListener('click', () => openSourceEditPanel(null, null));
@@ -5578,18 +5877,24 @@
     const password = document.getElementById('cfgQrzPassword').value;
     const enabled  = document.getElementById('cfgQrzEnabled').checked;
     const msgEl    = document.getElementById('qrzMsg');
+    const say = (text, color) => { msgEl.textContent = text; msgEl.style.color = color; };
+    // Nothing stored yet: a login needs both halves (the server refuses this too)
+    if (!cfgQrzConfigured && (username || password || enabled) && (!username || !password)) {
+      say('Enter both your QRZ username and password, then press Save Credentials.', '#ff6666');
+      document.getElementById(username ? 'cfgQrzPassword' : 'cfgQrzUsername').focus();
+      return;
+    }
     try {
-      const r = await fetch('/api/qrz/credentials', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, enabled }),
-      });
-      const d = await r.json();
-      if (r.ok) {
-        msgEl.textContent = 'Credentials saved.'; msgEl.style.color = '#80d880';
-        document.getElementById('cfgQrzPassword').value = '';
-        updateQrzState(d.enabled, d.configured);
-      } else { msgEl.textContent = 'Error: ' + (d.error || 'Save failed'); msgEl.style.color = '#ff6666'; }
-    } catch (e) { msgEl.textContent = 'Error: ' + e.message; msgEl.style.color = '#ff6666'; }
+      const d = await postJson('/api/qrz/credentials', { username, password, enabled });
+      document.getElementById('cfgQrzPassword').value = '';
+      cfgQrzConfigured = d.configured === true;
+      updateQrzState(d.enabled === true, cfgQrzConfigured);
+      updateQrzHint();
+      if (d.enabled && !cfgQrzConfigured) say('Saved, but lookups cannot work until a QRZ username and password are stored.', '#ffb74d');
+      else say(d.enabled ? 'QRZ login saved. Lookups are on.' : 'QRZ settings saved. Lookups are off.', '#80d880');
+    } catch (e) {
+      say(e instanceof TypeError ? SERVER_DOWN_TEXT : 'Not saved: ' + e.message, '#ff6666');
+    }
   });
   document.getElementById('btnQrzTest').addEventListener('click', async () => {
     const msgEl = document.getElementById('qrzMsg');
@@ -5608,6 +5913,7 @@
         msgEl.textContent = d.saved ? 'Login successful!' : 'Login successful — press Save Credentials to keep it.';
         msgEl.style.color = '#80d880';
       }
+      else if (r.status === 429) { msgEl.textContent = d.error || 'Tested a moment ago — please wait a few seconds and try again.'; msgEl.style.color = '#ffb74d'; }
       else { msgEl.textContent = 'Login failed: ' + (d.error || 'Unknown error'); msgEl.style.color = '#ff6666'; }
     } catch (e) { msgEl.textContent = 'Error: ' + e.message; msgEl.style.color = '#ff6666'; }
   });
@@ -5647,17 +5953,20 @@
     addClearX(document.getElementById('dupeManualCall'));
   })();
 
-  // Dupe filter persistence
+  // Dupe filter persistence; a changed choice re-checks the callsign on screen
   restoreDupeFilters();
   ['dupeBandSel', 'dupeModeSel', 'dupeWindowSel'].forEach(id =>
-    document.getElementById(id).addEventListener('change', saveDupeFilters));
+    document.getElementById(id).addEventListener('change', () => {
+      saveDupeFilters();
+      const call = document.getElementById('dupeManualCall').value.trim();
+      if (call && !document.getElementById('dupePanel').classList.contains('hidden')) doDupeCheck(call);
+    }));
 
   // Dupe panel standalone open button
   document.getElementById('btnShowDupePanel').addEventListener('click', () => {
-    const panel = document.getElementById('dupePanel');
     const badge = document.getElementById('dupeStatusBadge');
-    panel.classList.remove('hidden');
-    if (badge.textContent === 'Loading…') showDupeStatus('Enter a callsign above and click Check', 'loading');
+    showDupePanel();
+    if (badge.textContent === 'Loading…') showDupeStatus(dupeEnabled ? 'Enter a callsign above and click Check' : DUPE_OFF_TEXT, 'loading');
     document.getElementById('dupeManualCall').focus();
   });
 
@@ -5705,8 +6014,10 @@
       panel.style.right = 'auto'; panel.style.bottom = 'auto';
       panel.style.left = (e.clientX - offX) + 'px';
       panel.style.top  = (e.clientY - offY) + 'px';
+      clampDupePanel();
     });
     document.addEventListener('mouseup', () => { dragging = false; });
+    window.addEventListener('resize', clampDupePanel);
   })();
 
   // Dupe config save
@@ -5718,33 +6029,54 @@
     const enabled     = document.getElementById('cfgDupeEnabled').checked;
     const mdbPath     = document.getElementById('cfgDupePath').value.trim();
     const windowType  = document.getElementById('cfgDupeWindow').value;
-    const customValue = parseInt(document.getElementById('cfgDupeCustomVal').value, 10) || 7;
+    const customTxt   = document.getElementById('cfgDupeCustomVal').value.trim();
+    const customValue = Number(customTxt);
     const customUnit  = document.getElementById('cfgDupeCustomUnit').value;
+    const say = (text, color) => { msgEl.textContent = text; msgEl.style.color = color; };
+    if (windowType === 'custom' && (!/^\d+$/.test(customTxt) || customValue < 1 || customValue > 3650)) {
+      say('The custom window must be a whole number from 1 to 3650.', '#ff6666');
+      document.getElementById('cfgDupeCustomVal').focus();
+      return;
+    }
+    const body = { enabled, windowType, customValue: windowType === 'custom' ? customValue : (Number.isInteger(customValue) && customValue >= 1 ? customValue : 7), customUnit };
+    // An empty box means "use the default logbook". Only a server that reports its default path
+    // (defaultMdbPath) understands an empty path; an older one would erase the saved path, so it is left out.
+    if (mdbPath || cfgDupeDefaultPath) body.mdbPath = mdbPath;
     try {
-      const r = await fetch('/api/dupe-config', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled, mdbPath, windowType, customValue, customUnit }),
-      });
-      const d = await r.json();
-      if (r.ok) {
-        dupeEnabled = enabled;
-        syncDupeToggle(dupeEnabled);
-        msgEl.textContent = 'Dupe settings saved.'; msgEl.style.color = '#80d880';
-      } else {
-        msgEl.textContent = 'Error: ' + (d.error || 'Save failed'); msgEl.style.color = '#ff6666';
-      }
-    } catch (e) { msgEl.textContent = 'Error: ' + e.message; msgEl.style.color = '#ff6666'; }
+      const d = await postJson('/api/dupe-config', body);
+      dupeEnabled = enabled;
+      syncDupeToggle(dupeEnabled);
+      renderTable(); renderPotaTable(); renderRbnTable(); renderColoniesSpotTable(); renderFdSpotTable();
+      setDupeConfigWindowLabel({ windowType, customValue, customUnit, windowText: d.windowText });
+      say('Dupe settings saved.', '#80d880');
+    } catch (e) {
+      say(e instanceof TypeError ? SERVER_DOWN_TEXT : 'Not saved: ' + e.message, '#ff6666');
+    }
   });
 
   // Modal backdrop / Escape
-  document.getElementById('modalOverlay').addEventListener('click', e => { if (e.target === e.currentTarget) closeModal(); });
+  // A click outside the dialog is Cancel. Only a press that also started on the backdrop counts,
+  // so selecting text in a box and releasing outside the dialog does not throw the changes away.
+  let cfgBackdropPress = false;
+  document.getElementById('modalOverlay').addEventListener('mousedown', e => { cfgBackdropPress = e.target === e.currentTarget; });
+  document.getElementById('modalOverlay').addEventListener('click', e => { if (e.target === e.currentTarget && cfgBackdropPress) cancelModal(); });
+  // Escape closes the topmost thing that is open, one per press; with nothing open it does nothing
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-      if (!document.getElementById('dupePanel').classList.contains('hidden'))    { closeDupePanel();   return; }
-      if (!document.getElementById('qrzPopup').classList.contains('hidden'))    { closeQrzPopup();    return; }
-      if (!document.getElementById('parkPopup').classList.contains('hidden'))   { closeParkPopup();   return; }
-      closeModal();
+    if (e.key !== 'Escape') return;
+    const shown  = id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none'; };
+    const hideEl = id => { document.getElementById(id).style.display = 'none'; };
+    if (shown('modalOverlay')) {
+      if (document.getElementById('sourceEditPanel').style.display !== 'none') closeSourceEditPanel();
+      else cancelModal();
+      return;
     }
+    if (shown('fdClearConfirm'))   { hideFdClearConfirm(); return; }
+    if (shown('skimmerDbOverlay')) { document.getElementById('skimmerDbOverlay').classList.add('hidden'); return; }
+    if (shown('seEventPopup'))     { hideEl('seEventPopup');  return; }
+    if (shown('netDetailPopup'))   { hideEl('netDetailPopup'); return; }
+    if (shown('qrzPopup'))         { closeQrzPopup();  return; }
+    if (shown('parkPopup'))        { closeParkPopup(); return; }
+    if (shown('dupePanel'))        { closeDupePanel(); return; }
   });
 
   // Sort header clicks
@@ -5802,60 +6134,106 @@
 
   // --- Resizable columns ---
 
+  // Column widths are percentages of the table, so they follow the window size. They are set the
+  // first time a table is actually on screen (a hidden tab has no width to measure), from a share
+  // per column: free text (Comment, Name, Event…) wide, short values (Time, Band, Mode…) narrow.
+  // Dragging the line between two columns moves width from one to the other; nothing else changes.
+  const COL_MIN_PX      = 56;   // narrowest default width (fits "Mode" plus the sort arrow)
+  const COL_DRAG_MIN_PX = 30;   // a user may drag a column narrower than that
+  const COL_WEIGHTS = [
+    [/^(comments?|event|notes|error|details|description)$/i, 5],
+    [/^(raw|park name|net name|location|info|schedule|bands heard)$/i, 3],
+    [/^(freq \/ band|qsl \/ cert)$/i, 2.2],
+    [/^(dx call|callsign|activator|heard call|station|spotter|skimmer|source|spot time|last refresh|last heard|actions|start|end)$/i, 1.7],
+    [/^(time|freq|park|status|elapsed|type|website)$/i, 1.1],
+  ];
+  function colWeight(th) {
+    const label = th.textContent.replace(/[^\w /]/g, '').trim();
+    for (const [re, w] of COL_WEIGHTS) if (re.test(label)) return w;
+    return 0.8;   // Age, Band, Mode, counts, ★
+  }
+  const visibleThs = table => [...table.querySelectorAll('thead th')].filter(th => getComputedStyle(th).display !== 'none');
+
+  function setDefaultColWidths(table) {
+    const ths = visibleThs(table);
+    const tableW = table.parentElement ? table.parentElement.clientWidth : table.offsetWidth;
+    if (!ths.length || tableW <= 0) return false;
+    const weights = ths.map(colWeight);
+    const total   = weights.reduce((a, b) => a + b, 0);
+    // Share the width by weight, never below the minimum, then scale back to exactly 100 %
+    const px  = weights.map(w => Math.max(COL_MIN_PX, tableW * w / total));
+    const sum = px.reduce((a, b) => a + b, 0);
+    ths.forEach((th, i) => {
+      th.style.width = (100 * px[i] / sum).toFixed(3) + '%';
+      const handle = th.querySelector('.col-resize-handle');   // the last column has no neighbour to its right
+      if (handle) handle.style.display = i === ths.length - 1 ? 'none' : '';
+    });
+    table.style.tableLayout = 'fixed';
+    table.style.width = '100%';
+    table.dataset.colKey = ths.length + ':' + ths.map(th => th.cellIndex).join(',');
+    return true;
+  }
+
   function makeColsResizable(table) {
     if (!table || table.dataset.resizable) return;
+    const allThs = [...table.querySelectorAll('thead th')];
+    if (!allThs.length) return;
     table.dataset.resizable = '1';
 
-    // Switch to fixed layout using current computed widths
-    const ths = Array.from(table.querySelectorAll('thead th'));
-    if (!ths.length) return;
+    // Lock widths once the table has a width; re-plan only if a column is shown or hidden later
+    // (e.g. the Raw column on a narrow window), which would otherwise leave it with no room.
+    const plan = () => {
+      if (table.offsetWidth <= 0) return;
+      const key = visibleThs(table).length + ':' + visibleThs(table).map(th => th.cellIndex).join(',');
+      if (table.dataset.colKey !== key) setDefaultColWidths(table);
+    };
+    new ResizeObserver(plan).observe(table);
 
-    // Let the browser auto-size first, then lock in widths
-    requestAnimationFrame(() => {
-      // Compute sum and constrain to table width
-      const tableW = table.offsetWidth;
-      const rawWidths = ths.map(th => th.offsetWidth);
-      const sum = rawWidths.reduce((a, b) => a + b, 0);
-      const scale = sum > 0 ? tableW / sum : 1;
-      ths.forEach((th, i) => {
-        th.style.width = Math.floor(rawWidths[i] * scale) + 'px';
-        th.style.maxWidth = '';
-        th.style.overflow = 'hidden';
-        th.style.textOverflow = 'ellipsis';
-      });
-      table.style.tableLayout = 'fixed';
-      table.style.width = '100%';
+    // The click that ends a resize drag must not also sort the column
+    let suppressClick = false;
+    table.addEventListener('click', e => {
+      if (suppressClick || e.target.closest('.col-resize-handle')) { e.stopPropagation(); e.preventDefault(); }
+      suppressClick = false;
+    }, true);
 
-      // Add resize handles
-      ths.forEach((th, i) => {
-        if (i === ths.length - 1) return; // skip last column
-        const handle = document.createElement('div');
-        handle.className = 'col-resize-handle';
-        th.appendChild(handle);
+    allThs.forEach(th => {
+      const handle = document.createElement('div');
+      handle.className = 'col-resize-handle';
+      handle.title = 'Drag to change the column width';
+      th.appendChild(handle);
 
-        handle.addEventListener('mousedown', e => {
-          e.preventDefault();
-          e.stopPropagation();
-          const startX = e.pageX;
-          const startW = th.offsetWidth;
-          handle.classList.add('dragging');
-          document.body.style.cursor = 'col-resize';
-          document.body.style.userSelect = 'none';
+      handle.addEventListener('mousedown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const ths = visibleThs(table);
+        const i = ths.indexOf(th);
+        const next = ths[i + 1];
+        if (i < 0 || !next) return;   // the last column has nothing to its right to trade with
+        suppressClick = true;
+        const tableW = table.offsetWidth;
+        const startX = e.pageX;
+        const startA = th.offsetWidth, startB = next.offsetWidth;
+        const pair   = startA + startB;
+        handle.classList.add('dragging');
+        document.body.style.cursor = 'col-resize';
+        document.body.style.userSelect = 'none';
 
-          const onMove = ev => {
-            const newW = Math.max(30, startW + (ev.pageX - startX));
-            th.style.width = newW + 'px';
-          };
-          const onUp = () => {
-            handle.classList.remove('dragging');
-            document.body.style.cursor = '';
-            document.body.style.userSelect = '';
-            document.removeEventListener('mousemove', onMove);
-            document.removeEventListener('mouseup', onUp);
-          };
-          document.addEventListener('mousemove', onMove);
-          document.addEventListener('mouseup', onUp);
-        });
+        const onMove = ev => {
+          const a = Math.min(pair - COL_DRAG_MIN_PX, Math.max(COL_DRAG_MIN_PX, startA + (ev.pageX - startX)));
+          th.style.width   = (100 * a / tableW).toFixed(3) + '%';
+          next.style.width = (100 * (pair - a) / tableW).toFixed(3) + '%';
+        };
+        const onUp = () => {
+          handle.classList.remove('dragging');
+          document.body.style.cursor = '';
+          document.body.style.userSelect = '';
+          document.removeEventListener('mousemove', onMove);
+          document.removeEventListener('mouseup', onUp);
+          setTimeout(() => { suppressClick = false; }, 0);   // the click (if any) has been swallowed by now
+        };
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
       });
     });
   }
@@ -5867,7 +6245,10 @@
   updateSortIndicators();
   openWebSocket();
   renderTable();
-  initQrzStatus().then(ensureHomeGrid);   // needs to know whether QRZ is available first
+  // Silent QRZ fill of a missing Home Grid only; Configure is not opened for the grid at start-up
+  initQrzStatus().then(() => ensureHomeGrid({ askUser: false }));
+  // First run (no callsign yet): open Configure at the Login Callsign box
+  if (!loadCallsign()) openModal({ welcome: WELCOME_TEXT, focus: 'cfgCallsign' });
   initDupeConfig();
   loadInitialSpecialEvents();
 
