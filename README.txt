@@ -22,6 +22,23 @@ things are sent out so that Spot On can work:
 Nothing else you type leaves your PC.
 
 
+IF YOU INSTALLED SPOT ON WITH ITS SETUP PROGRAM
+-----------------------------------------------
+
+Everything is already in place. You do not need the steps below.
+
+ * To start Spot On, double-click the "Spot On" icon on the
+   desktop, or find "Spot On" in the Start menu.
+ * To change your callsign, QRZ login or logbook, press
+   Configure at the top left of Spot On.
+ * To remove Spot On, open the Start menu, find "Spot On" and
+   choose "Uninstall Spot On". It asks whether to keep your
+   settings.
+
+The rest of this file is for a copy of Spot On that was given to
+you as a plain folder.
+
+
 WHAT YOU NEED
 -------------
 

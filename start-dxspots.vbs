@@ -35,7 +35,14 @@ Sub Tell(text)
   End If
 End Sub
 
+' "start-dxspots.vbs /stop" (used by the installer and the uninstaller) only stops a running
+' Spot On and never shows a message.
+Dim stopOnly
+stopOnly = False
+If WScript.Arguments.Count > 0 Then stopOnly = (LCase(WScript.Arguments(0)) = "/stop")
+
 Sub Fail(text)
+  If stopOnly Then WScript.Quit 0
   Tell text
   WScript.Quit 1
 End Sub
@@ -142,6 +149,10 @@ ElseIf oldServer = "node" Then
             "Where-Object { $_.ProcessName -eq 'node' } | Stop-Process -Force; "
 Else
   stopOld = "Stop-Process -Id " & oldServer & " -Force -ErrorAction SilentlyContinue; "
+End If
+If stopOnly Then
+  If stopOld <> "" Then shell.Run "powershell -NoProfile -NonInteractive -Command """ & stopOld & """", 0, True
+  WScript.Quit 0
 End If
 freePort = "powershell -NoProfile -NonInteractive -Command """ & stopOld & _
   "$until = (Get-Date).AddMilliseconds(" & PORT_FREE_MAX_MS & "); " & _

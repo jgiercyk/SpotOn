@@ -95,7 +95,7 @@ The frontend must never communicate directly with telnet servers or expose QRZ c
 
 Established by the boilerplate audit. Keep new code inside these lines.
 
-**Secrets and local files.** `.env` (QRZ login; lines `NAME=value`, names of capitals, digits and `_`, read by `loadEnvFile`), `dupe-config.json`, `nets-config.json`, `.claude/` and `node_modules/` are gitignored and must stay untracked. Never commit them, never print their values.
+**Secrets and local files.** `.env` (QRZ login; lines `NAME=value`, names of capitals, digits and `_`, read by `loadEnvFile`), `dupe-config.json`, `nets-config.json`, `settings.json`, `setup-answers.json`, `.claude/` and `node_modules/` are gitignored and must stay untracked (so are the generated `default-settings.json`, `default-dupe-config.json`, `installer/stage/` and `installer/Output/`). Never commit them, never print their values.
 
 **Network exposure.** The server listens on `127.0.0.1` only. `SPOTON_HOST=0.0.0.0` opens it to the LAN (there is no login, so only do that on a trusted network); `SPOTON_PORT` changes the port (default 3000, the launcher reads the same variable).
 
@@ -849,7 +849,38 @@ All messages go through `Tell`/`Fail`. When the environment variable `SPOTON_TES
 
 `README.txt` (plain text, short lines, for a non-technical person; no names, callsigns or paths from any PC) covers: what Spot On is, what is needed (Windows 10/11, Node.js in three steps, or the bundled `node` folder; the `node_modules` folder or `npm install`), how to start, the first three things to do, how to stop (close the tab; the server shuts itself down 15 s after the last tab closes, or 5 minutes after starting if no browser page ever opened), what each launcher message means and where `spoton.log` is, the optional extras (QRZ needs the user's own QRZ XML subscription login; dupe checking needs Ham Radio Deluxe), and what leaves the PC. That privacy line must stay true: the callsign goes to the DX clusters and RBN it logs into, the QRZ login and looked-up calls to QRZ.com, looked-up parks to pota.app, the tabs load from the sites they name, and nothing else typed leaves the PC.
 
-`package.json`: name `spot-on`, version `1.1.0`, `private: true`, `engines.node` `>=14.14.0`, dependencies `express` `^4.22.3` and `ws` `^8.23.4` (raised by `npm audit fix`; keep `npm audit` clean when changing dependencies).
+`package.json`: name `spot-on`, version `1.2.0`, `private: true`, `engines.node` `>=14.14.0`, dependencies `express` `^4.22.3` and `ws` `^8.23.4` (raised by `npm audit fix`; keep `npm audit` clean when changing dependencies).
+
+---
+
+# Saved Settings (settings.json)
+
+The browser's settings (every localStorage name starting `dxspots_`: sources, tab order, clock, callsign, home grid, favorites, worked lights, dupe-panel filters) are kept by the server in `settings.json`, next to server.js. The browser's own storage is only a working copy. This is what lets the installer set a callsign, and what keeps settings when the browser's data is cleared or another browser is used.
+
+* **Server is the truth.** The page loads `<script src="/api/settings.js">` before its own script. That script (built by `settingsBootScript()`) writes every saved setting into localStorage and removes any `dxspots_` name the server does not have. It is under `/api` so the request gate keeps other web sites from reading it.
+* **Changes go back.** A small shim in the page head wraps `Storage.prototype.setItem` / `removeItem`: every `dxspots_` change is posted to `POST /api/settings` `{ set: { name: text }, remove: [name] }` about 300 ms later (and at once when the page is left). If the server cannot be reached the change stays queued and is retried every 5 s. No page code calls the settings API directly — keep using localStorage; a new setting only needs a `dxspots_` name.
+* **No file yet.** `savedSettings` is `null` and the boot script sets `window.spotOnSettingsOnServer = false`; the page then uploads what the browser holds (how an existing copy moves its settings into the file). When `default-settings.json` exists (shipped by the installer) the server creates `settings.json` from it at startup instead.
+* **Limits.** Names must match `SETTINGS_KEY_RE`, values must be text, the whole file at most `SETTINGS_MAX_BYTES`. Written with `writeFileAtomic`. A damaged `settings.json` is set aside as `settings.json.damaged` and Spot On starts from the defaults.
+
+---
+
+# Installer
+
+`installer/build-installer.ps1` builds `installer/Output/SpotOn-Setup-<version>.exe` with Inno Setup 6 (`installer/spoton.iss`). Version comes from package.json.
+
+**What is shipped** (`installer/stage`, rebuilt each time): server.js, public, package.json, README.txt, the launcher, node_modules, the icon, and this PC's `node.exe` as `node\node.exe` with Node's license text — the other PC needs nothing installed. The build stops if a private file (`.env`, `dupe-config.json`, `nets-config.json`, `settings.json`, logs) is found in the stage folder.
+
+**Defaults** (`installer/make-defaults.js`): a new install starts with the builder's own settings for the names in `SHARED_SETTINGS` (sources, tab order, clock format, dupe-panel filters) as `default-settings.json`, and the dupe window as `default-dupe-config.json`. Personal things are never shipped: callsign, grid, favorites (nets, DMR, RBN skimmers), worked lights, QRZ login, HRD log path. To carry a new setting over, add its name to `SHARED_SETTINGS`.
+
+**Install.** Per user, no administrator prompt, into `%LOCALAPPDATA%\Programs\Spot On` — a folder the app can write to, because settings files live next to server.js. Start Menu group (Spot On, Uninstall Spot On) and an optional desktop icon; shortcuts run `wscript.exe start-dxspots.vbs`. The installer is not code-signed, so Windows shows its "protected your PC" screen (More info → Run anyway).
+
+**Wizard.** Three pages: callsign (required) and grid square (optional); QRZ.com user name and password (both or neither); HRD logbook (tick box plus path, pre-filled with the usual location, must exist when ticked). The answers are written to `setup-answers.json`; `applySetupAnswers()` in server.js applies them at the first start (callsign and grid into settings.json, QRZ login into `.env`, logbook into `dupe-config.json` on top of `default-dupe-config.json`) and deletes the file. An answer that cannot be used is logged and skipped; it never stops the server. Each page's starting value can be given on the command line for testing (`/CALLSIGN= /GRID= /QRZUSER= /QRZPASS= /HRDPATH= /NOHRD=1`).
+
+**Upgrade.** Running a newer installer over an install that has `settings.json` skips the three pages, writes no answers file and keeps every setting. A running Spot On is stopped first (`start-dxspots.vbs /stop`: stops the Spot On answering on the port, shows no message, starts nothing).
+
+**Uninstall.** Stops a running Spot On, removes the program files and shortcuts, then asks whether to remove the settings too (default No; silent uninstall keeps them unless `/REMOVESETTINGS` is given).
+
+**Testing an installer** must never touch the real install or port 3000: install with `/VERYSILENT /DIR=<scratch folder>` and set `SPOTON_PORT` (and `SPOTON_TEST=1`) for the launcher and for the uninstaller — `/stop` stops whichever Spot On answers on the port it is given.
 
 ---
 

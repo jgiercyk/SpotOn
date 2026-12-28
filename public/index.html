@@ -819,6 +819,58 @@
   #btnNffCancel { background: #1a2a3a; border: 1px solid #2a4a6a; color: #7eb8f7; padding: 6px 16px; }
   #btnNffCancel:hover { background: #2a3a4a; }
 </style>
+<script src="/api/settings.js"></script>
+<script>
+// Settings live in settings.json on the Spot On server (see /api/settings.js above, which has
+// just copied them into this browser's storage). This keeps the file up to date: every setting
+// the page stores or removes is also sent to the server.
+(function () {
+  var PREFIX = 'dxspots_', SEND_DELAY_MS = 300, RETRY_MS = 5000;
+  var pending = { set: {}, remove: {} }, timer = null;
+  var rawSet = Storage.prototype.setItem, rawRemove = Storage.prototype.removeItem;
+  function ours(store, key) { return store === window.localStorage && String(key).indexOf(PREFIX) === 0; }
+  function later(ms) { if (!timer) timer = setTimeout(send, ms); }
+  function send(leaving) {
+    if (timer) { clearTimeout(timer); timer = null; }
+    var set = pending.set, remove = Object.keys(pending.remove);
+    if (!Object.keys(set).length && !remove.length) return;
+    pending = { set: {}, remove: {} };
+    fetch('/api/settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ set: set, remove: remove }), keepalive: leaving === true
+    }).then(function (r) {
+      // The server refused these values (it would refuse them again): the browser copy still holds them
+      if (r.status >= 400 && r.status < 500) { console.error('Spot On: the server did not accept a settings change (' + r.status + ')'); return; }
+      if (!r.ok) throw new Error('the server answered ' + r.status);
+    }).catch(function (e) {
+      // Server not reachable: the browser copy still holds the change; keep it queued and try again
+      Object.keys(set).forEach(function (k) { if (!(k in pending.set) && !(k in pending.remove)) pending.set[k] = set[k]; });
+      remove.forEach(function (k) { if (!(k in pending.set)) pending.remove[k] = 1; });
+      console.error('Spot On: settings not saved to the server yet, will try again:', e);
+      later(RETRY_MS);
+    });
+  }
+  Storage.prototype.setItem = function (key, value) {
+    rawSet.call(this, key, value);
+    if (ours(this, key)) { pending.set[key] = String(value); delete pending.remove[key]; later(SEND_DELAY_MS); }
+  };
+  Storage.prototype.removeItem = function (key) {
+    rawRemove.call(this, key);
+    if (ours(this, key)) { pending.remove[key] = 1; delete pending.set[key]; later(SEND_DELAY_MS); }
+  };
+  // The server has no settings file yet (first run after this change): give it what this browser holds
+  if (window.spotOnSettingsOnServer === false) {
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k.indexOf(PREFIX) === 0) pending.set[k] = localStorage.getItem(k);
+      }
+      later(SEND_DELAY_MS);
+    } catch (e) { console.error('Spot On: could not read this browser\'s saved settings:', e); }
+  }
+  window.addEventListener('pagehide', function () { send(true); });
+})();
+</script>
 </head>
 <body>
 

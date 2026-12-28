@@ -2,6 +2,13 @@ node_modules/
 .claude/
 dupe-config.json
 nets-config.json
+settings.json
+settings.json.damaged
+setup-answers.json
+default-settings.json
+default-dupe-config.json
+installer/stage/
+installer/Output/
 *.env
 .env*
 spoton.log

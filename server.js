@@ -23,6 +23,22 @@ const PORT = Number(process.env.SPOTON_PORT) || DEFAULT_PORT;
 const HOST = process.env.SPOTON_HOST || '127.0.0.1';
 const APP_ID = 'spot-on';                      // GET /api/ping answers { app: APP_ID, pid }
 
+// Saved settings. The browser's settings (sources, tab order, clock, worked lights, favorites)
+// are kept in settings.json so they survive a cleared or different browser; the browser's own
+// storage is only a working copy. default-settings.json (optional, shipped by the installer)
+// seeds settings.json the first time. setup-answers.json is written by the installer's wizard
+// (callsign, grid, QRZ login, HRD logbook), applied once at startup and then deleted.
+const SETTINGS_FILE         = path.join(__dirname, 'settings.json');
+const DEFAULT_SETTINGS_FILE = path.join(__dirname, 'default-settings.json');
+const DEFAULT_DUPE_FILE     = path.join(__dirname, 'default-dupe-config.json');
+const SETUP_ANSWERS_FILE    = path.join(__dirname, 'setup-answers.json');
+const SETTINGS_KEY_RE       = /^dxspots_[a-z0-9_]{1,40}$/;   // the browser's storage names
+const SETTINGS_MAX_BYTES    = 400 * 1024;                    // whole file; real use is a few KB
+const SETUP_GRID_RE         = /^[A-R]{2}[0-9]{2}([A-X]{2})?$/i;
+const SETTING_CALLSIGN      = 'dxspots_callsign';
+const SETTING_HOME_CALL     = 'dxspots_home_call';
+const SETTING_HOME_GRID     = 'dxspots_home_grid';
+
 // Started by start-dxspots.vbs (it sets SPOTON_LAUNCHED=1): a server that no browser ever connects to
 // within this time stops by itself, so a hidden server is never left running for nothing. Someone
 // running `node server.js` by hand is not affected.
@@ -1949,6 +1965,132 @@ function saveEnvFile(username, password, enabled) {
   qrz.sessionKey = null;
 }
 
+// --- Saved settings (settings.json) and the installer's setup answers ---
+
+let savedSettings = null;   // null: no settings.json yet (the browser then uploads what it holds)
+
+// Windows tools often put a byte-order mark at the start of a file; JSON.parse refuses it
+const readJsonFile = file => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+
+// Only the browser's own setting names with text values are kept
+function cleanSettings(obj) {
+  const out = {};
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+  for (const [name, value] of Object.entries(obj)) {
+    if (SETTINGS_KEY_RE.test(name) && typeof value === 'string') out[name] = value;
+  }
+  return out;
+}
+
+// Throws when the file cannot be written; the in-memory copy changes only after it is saved
+function saveSettings(next) {
+  const text = JSON.stringify(next, null, 1);
+  if (Buffer.byteLength(text) > SETTINGS_MAX_BYTES) {
+    const e = new Error('there is too much to save.');
+    e.tooBig = true;
+    throw e;
+  }
+  writeFileAtomic(SETTINGS_FILE, text);
+  savedSettings = next;
+}
+
+function loadSettings() {
+  try {
+    savedSettings = cleanSettings(readJsonFile(SETTINGS_FILE));
+    return;
+  } catch (e) {
+    if (e.code !== 'ENOENT') {
+      // A damaged file is set aside, not lost; Spot On then starts from the defaults (or from what
+      // the browser still holds) instead of refusing to start.
+      console.error('[settings] settings.json could not be read and was set aside as settings.json.damaged:', e.message);
+      try { fs.copyFileSync(SETTINGS_FILE, SETTINGS_FILE + '.damaged'); fs.unlinkSync(SETTINGS_FILE); }
+      catch (e2) { console.error('[settings] could not set the damaged settings.json aside:', e2.message); }
+    }
+  }
+  try {
+    saveSettings(cleanSettings(readJsonFile(DEFAULT_SETTINGS_FILE)));
+    console.log('[settings] settings.json created from default-settings.json');
+  } catch (e) {
+    // No default-settings.json is normal when Spot On was not installed by the installer:
+    // the built-in defaults apply and the browser's own copy is uploaded on its first visit.
+    if (e.code !== 'ENOENT') console.error('[settings] default-settings.json could not be used:', e.message);
+  }
+}
+
+function settingsBootScript() {
+  return '(function(){var saved=' + JSON.stringify(savedSettings) + ';' +
+    'window.spotOnSettingsOnServer=!!saved;if(!saved)return;' +
+    'try{var i,k,drop=[];for(i=0;i<localStorage.length;i++){k=localStorage.key(i);' +
+    'if(k.indexOf("dxspots_")===0&&!Object.prototype.hasOwnProperty.call(saved,k))drop.push(k);}' +
+    'for(i=0;i<drop.length;i++)localStorage.removeItem(drop[i]);' +
+    'for(k in saved)if(Object.prototype.hasOwnProperty.call(saved,k)&&localStorage.getItem(k)!==saved[k])localStorage.setItem(k,saved[k]);}' +
+    'catch(e){console.error("Spot On could not load the saved settings into this browser:",e);}})();';
+}
+
+// Apply what the installer's wizard asked (once), then delete the answers file. Each part is on
+// its own: one answer that cannot be used is logged in plain words and never stops the others or
+// the server; it can be put right later in Configure.
+function applySetupAnswers() {
+  let answers;
+  try {
+    answers = readJsonFile(SETUP_ANSWERS_FILE);
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error('[setup] setup-answers.json could not be read:', e.message);
+    return;   // no answers file is the normal case
+  }
+  if (!answers || typeof answers !== 'object') answers = {};
+  const text = v => (typeof v === 'string' ? v.trim() : '');
+
+  try {
+    const call = text(answers.callsign).toUpperCase();
+    const grid = text(answers.homeGrid);
+    const next = { ...(savedSettings || {}) };
+    if (CALLSIGN_RE.test(call)) { next[SETTING_CALLSIGN] = call; next[SETTING_HOME_CALL] = call; }
+    else if (call) console.error('[setup] the callsign typed during setup is not a callsign; set it in Configure');
+    if (SETUP_GRID_RE.test(grid)) next[SETTING_HOME_GRID] = grid.slice(0, 2).toUpperCase() + grid.slice(2, 4) + grid.slice(4).toLowerCase();
+    else if (grid) console.error('[setup] the grid square typed during setup is not a grid square; set it in Configure');
+    saveSettings(next);
+  } catch (e) {
+    console.error('[setup] could not save the callsign from setup:', e.message);
+  }
+
+  try {
+    const user = text(answers.qrzUsername);
+    const pass = text(answers.qrzPassword);
+    if (user && pass) saveEnvFile(user, pass, true);
+  } catch (e) {
+    console.error('[setup] could not save the QRZ login from setup:', e.message);
+  }
+
+  try {
+    let defaults = {};
+    try { defaults = readJsonFile(DEFAULT_DUPE_FILE); }
+    catch (e) { if (e.code !== 'ENOENT') console.error('[setup] default-dupe-config.json could not be read:', e.message); }
+    const cfg = {};
+    for (const field of ['windowType', 'customValue', 'customUnit']) {
+      if (defaults && defaults[field] !== undefined && !dupeSettingProblem(field, defaults[field])) cfg[field] = defaults[field];
+    }
+    let mdb = text(answers.hrdPath);
+    if (mdb.toLowerCase() === DEFAULT_HRD_LOG_PATH.toLowerCase()) mdb = '';
+    const problem = mdbPathProblem(mdb);
+    if (problem) console.error('[setup] the HRD logbook chosen during setup cannot be used:', problem);
+    else {
+      cfg.mdbPath = mdb;
+      cfg.enabled = answers.hrdEnabled === true;
+    }
+    saveDupeConfig(cfg);
+  } catch (e) {
+    console.error('[setup] could not save the HRD logbook settings from setup:', e.message);
+  }
+
+  try {
+    fs.unlinkSync(SETUP_ANSWERS_FILE);   // it holds the QRZ password; .env has it now
+    console.log('[setup] the answers from setup were applied');
+  } catch (e) {
+    console.error('[setup] setup-answers.json could not be deleted:', e.message);
+  }
+}
+
 function xmlVal(xml, tag) {
   const m = new RegExp(`<${tag}>([^<]*)</${tag}>`).exec(xml);
   return m ? m[1].trim() : '';
@@ -2488,6 +2630,38 @@ app.post('/api/source/stop', (req, res) => {
   sourceStates.delete(name);
   broadcastCompositeStatus();
   res.json({ status: 'stopped' });
+});
+
+// The saved settings as a small script the page loads before its own: it puts them into the
+// browser's storage, so every browser on this PC starts from the same settings. Under /api so the
+// request gate keeps other web sites from reading it.
+app.get('/api/settings.js', (_req, res) => {
+  res.type('application/javascript').set('Cache-Control', 'no-store').send(settingsBootScript());
+});
+
+// The page reports each setting it stores or removes: { set: { name: text }, remove: [name] }
+app.post('/api/settings', (req, res) => {
+  const body = req.body || {};
+  const set = body.set === undefined ? {} : body.set;
+  const remove = body.remove === undefined ? [] : body.remove;
+  if (!set || typeof set !== 'object' || Array.isArray(set) || !Array.isArray(remove)) {
+    return res.status(400).json({ error: 'The settings could not be saved: the request was not understood.' });
+  }
+  const next = { ...(savedSettings || {}) };
+  for (const [name, value] of Object.entries(set)) {
+    if (!SETTINGS_KEY_RE.test(name) || typeof value !== 'string') {
+      return res.status(400).json({ error: `The setting "${String(name).slice(0, 60)}" is not one Spot On keeps.` });
+    }
+    next[name] = value;
+  }
+  for (const name of remove) delete next[name];
+  try {
+    saveSettings(next);
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('[settings] could not save settings.json:', e.message);
+    res.status(e.tooBig ? 413 : 500).json({ error: `Your settings could not be saved: ${e.message}` });
+  }
 });
 
 // Identifies this server to the launcher, which stops an old copy only when it answers as Spot On
@@ -4018,6 +4192,8 @@ wss.on('connection', (ws) => {
 loadEnvFile();
 loadDupeConfig();
 loadNetsConfig();
+loadSettings();
+applySetupAnswers();
 
 // Fetches that run whether or not the user has pressed Connect. Started only once the server is
 // listening: a second copy of Spot On on a busy port must exit without loading any site.
