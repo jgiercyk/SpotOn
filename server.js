@@ -119,7 +119,6 @@ const DMR_NETWORK_NAME       = 'BrandMeister';
 const DMR_STREAM_URL         = 'wss://api.brandmeister.network/lh/socket.io/?EIO=4&transport=websocket';
 const DMR_TALKGROUP_URL      = 'https://api.brandmeister.network/v2/talkgroup';
 const DMR_LISTEN_URL         = 'https://hose.brandmeister.network/?tg=';   // + talkgroup number
-const DMR_INFO_URL           = 'https://wiki.brandmeister.network/index.php/TalkGroup/';   // + talkgroup number (opened by the user's browser only)
 const DMR_WINDOW_MS          = 15 * 60 * 1000;   // "busiest talkgroups" looks back this far
 const DMR_BROADCAST_MS       = 3000;             // browsers get one summary this often, never the raw stream
 const DMR_MIN_TALK_MS        = 2000;             // shorter key-ups (kerchunks) are neither shown nor counted
@@ -133,6 +132,7 @@ const DMR_TALKGROUP_POLL_MS  = 24 * HOUR_MS;
 const DMR_TOP_TALKGROUPS     = 100;
 const DMR_MAX_TALKING        = 200;
 const DMR_MAX_FAVORITES      = 100;
+const DMR_SEARCH_MAX_RESULTS  = 200;
 const DMR_MAX_TALKGROUP_ID   = 16777215;         // DMR IDs are 24-bit
 const DMR_TEXT_MAX           = 80;
 
@@ -3094,7 +3094,6 @@ function dmrPayload(summary, favorites) {
     health: { ...dmrHealth },
     network: DMR_NETWORK_NAME,
     listenUrl: DMR_LISTEN_URL,
-    infoUrl: DMR_INFO_URL,
     windowMinutes: DMR_WINDOW_MS / 60000,
   };
 }
@@ -3216,6 +3215,37 @@ function stopDmrStream() {
   Object.assign(dmrHealth, { status: 'IDLE', since: 0, error: null });
   httpLog('DMR', `${DMR_NETWORK_NAME} activity stream closed (DMR tab not in use)`);
 }
+
+// Search All: stations heard on registered talkgroups (talking now, or finished within the window)
+// whose callsign, name, talkgroup number or talkgroup name contains the query. One row per
+// station and talkgroup, most recent first. Empty while the stream is closed.
+function dmrSearch(query) {
+  const now = Date.now();
+  const found = new Map();
+  const consider = (t, active) => {
+    const tgName = t.tgName || dmrTalkgroupNames[t.tg] || '';
+    if (!tgName) return;
+    if (![t.call, t.name, String(t.tg), tgName].some(f => f.toLowerCase().includes(query))) return;
+    const key = `${t.call || t.id}|${t.tg}`;
+    const agoSeconds = active ? 0 : Math.round((now - t.at) / 1000);
+    const known = found.get(key);
+    if (known && known.agoSeconds <= agoSeconds) return;
+    found.set(key, { call: t.call, id: t.id, name: t.name, tg: t.tg, tgName, active, agoSeconds });
+  };
+  for (const t of dmrEnded) if (now - t.at <= DMR_WINDOW_MS) consider(t, false);
+  for (const t of dmrActive.values()) consider(t, true);
+  return [...found.values()].sort((a, b) => a.agoSeconds - b.agoSeconds || a.tg - b.tg).slice(0, DMR_SEARCH_MAX_RESULTS);
+}
+
+app.get('/api/dmr/search', (req, res) => {
+  const query = String(req.query.q || '').trim().toLowerCase().slice(0, DMR_TEXT_MAX);
+  res.json({
+    running: dmrHealth.status === 'OK',
+    network: DMR_NETWORK_NAME,
+    windowMinutes: DMR_WINDOW_MS / 60000,
+    results: query ? dmrSearch(query) : [],
+  });
+});
 
 // A browser says whether it is showing the DMR tab, and which talkgroups are its favorites.
 function setDmrWatch(client, data) {

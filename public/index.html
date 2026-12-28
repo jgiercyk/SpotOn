@@ -257,8 +257,8 @@
   .mode-Voice   { background: #002200; color: #44cc44; border: 1px solid #224422; }
   .mode-Unknown { background: #1a1a1a; color: #666;    border: 1px solid #333; }
 
-  th[data-col], th[data-pcol], th[data-scol], th[data-rcol], th[data-sdcol], th[data-fdcol] { cursor: pointer; }
-  th[data-col]:hover, th[data-pcol]:hover, th[data-scol]:hover, th[data-rcol]:hover, th[data-sdcol]:hover, th[data-fdcol]:hover { color: #aad4ff; }
+  th[data-col], th[data-pcol], th[data-scol], th[data-rcol], th[data-sdcol], th[data-fdcol], th[data-dcol] { cursor: pointer; }
+  th[data-col]:hover, th[data-pcol]:hover, th[data-scol]:hover, th[data-rcol]:hover, th[data-sdcol]:hover, th[data-fdcol]:hover, th[data-dcol]:hover { color: #aad4ff; }
   th.sort-asc::after  { content: ' ▲'; font-size: 9px; }
   th.sort-desc::after { content: ' ▼'; font-size: 9px; }
 
@@ -292,6 +292,9 @@
   .src-chip-pota { background: #1a2a00; color: #88cc44; border: 1px solid #3a5a1a; }
   .src-chip-rbn  { background: #2a1a00; color: #ccaa44; border: 1px solid #5a3a1a; }
   .src-chip-se   { background: #1a001a; color: #cc88ff; border: 1px solid #5a1a5a; }
+  .src-chip-dmr  { background: #001a1a; color: #55cccc; border: 1px solid #1a5a5a; }
+  #searchDmrNote { padding: 6px 14px; font-size: 11px; color: #BFC7D5; }
+  #searchDmrNote:empty { display: none; }
 
   /* QRZ popup */
   #qrzPopup {
@@ -1204,12 +1207,12 @@
       <span class="nets-toggle">&#9660;</span>
     </div>
     <div class="nets-section-body" id="dmrFavBody">
-      <table class="dmr-table dmr-tg">
+      <table class="dmr-table dmr-tg" id="dmrFavTable">
         <thead><tr>
-          <th title="Star a talkgroup to keep it in My Talkgroups">&#9733;</th><th>Talkgroup</th><th>Name</th><th>Last Heard</th><th>When</th>
-          <th title="Transmissions of 2 seconds or longer in the last 15 minutes">Transmissions</th>
-          <th title="Different stations heard in the last 15 minutes">Stations</th>
-          <th title="Total time on the air in the last 15 minutes">Talk Time</th>
+          <th title="Star a talkgroup to keep it in My Talkgroups">&#9733;</th><th data-dcol="tg">Talkgroup</th><th data-dcol="name">Name</th><th data-dcol="lastCall">Last Heard</th><th data-dcol="when">When</th>
+          <th data-dcol="count" title="Transmissions of 2 seconds or longer in the last 15 minutes">Transmissions</th>
+          <th data-dcol="stations" title="Different stations heard in the last 15 minutes">Stations</th>
+          <th data-dcol="talkSeconds" title="Total time on the air in the last 15 minutes">Talk Time</th>
           <th title="Opens the talkgroup in BrandMeister Hoseline, the network's own web player">Listen (Hoseline)</th>
         </tr></thead>
         <tbody id="dmrFavRows"></tbody>
@@ -1223,10 +1226,10 @@
       <span class="nets-toggle">&#9660;</span>
     </div>
     <div class="nets-section-body" id="dmrNowBody">
-      <table class="dmr-table dmr-now">
+      <table class="dmr-table dmr-now" id="dmrNowTable">
         <thead><tr>
-          <th>On Air For</th><th>Callsign</th><th>Name</th><th>Talkgroup</th><th>Talkgroup Name</th>
-          <th title="How the station reached the network">Via</th>
+          <th data-dcol="seconds">On Air For</th><th data-dcol="call">Callsign</th><th data-dcol="name">Name</th><th data-dcol="tg">Talkgroup</th><th data-dcol="tgName">Talkgroup Name</th>
+          <th data-dcol="via" title="How the station reached the network">Via</th>
           <th title="Opens the talkgroup in BrandMeister Hoseline, the network's own web player">Listen (Hoseline)</th>
         </tr></thead>
         <tbody id="dmrNowRows"></tbody>
@@ -1240,12 +1243,12 @@
       <span class="nets-toggle">&#9660;</span>
     </div>
     <div class="nets-section-body" id="dmrBusyBody">
-      <table class="dmr-table dmr-tg">
+      <table class="dmr-table dmr-tg" id="dmrBusyTable">
         <thead><tr>
-          <th title="Star a talkgroup to keep it in My Talkgroups">&#9733;</th><th>Talkgroup</th><th>Name</th><th>Last Heard</th><th>When</th>
-          <th title="Transmissions of 2 seconds or longer in the last 15 minutes">Transmissions</th>
-          <th title="Different stations heard in the last 15 minutes">Stations</th>
-          <th title="Total time on the air in the last 15 minutes">Talk Time</th>
+          <th title="Star a talkgroup to keep it in My Talkgroups">&#9733;</th><th data-dcol="tg">Talkgroup</th><th data-dcol="name">Name</th><th data-dcol="lastCall">Last Heard</th><th data-dcol="when">When</th>
+          <th data-dcol="count" title="Transmissions of 2 seconds or longer in the last 15 minutes">Transmissions</th>
+          <th data-dcol="stations" title="Different stations heard in the last 15 minutes">Stations</th>
+          <th data-dcol="talkSeconds" title="Total time on the air in the last 15 minutes">Talk Time</th>
           <th title="Opens the talkgroup in BrandMeister Hoseline, the network's own web player">Listen (Hoseline)</th>
         </tr></thead>
         <tbody id="dmrBusyRows"></tbody>
@@ -1435,6 +1438,7 @@
 
 <!-- Search results -->
 <div id="searchWrapper" class="table-wrapper">
+  <div id="searchDmrNote"></div>
   <table id="searchTable">
     <thead><tr>
       <th>Type</th><th>Time</th><th>Age</th><th>Band</th><th>Mode</th>
@@ -3123,6 +3127,40 @@
 
     renderSearchResults();
     switchTab('search');
+    addDmrSearchResults(query);
+  }
+
+  // DMR matches come from the server (the browser only holds the DMR tab's summary): stations heard
+  // on registered talkgroups in the last 15 minutes. Added to the results when the answer arrives.
+  // There are none unless the DMR tab has been open recently — the search note says which it is.
+  let searchQueryNow = '';
+  async function addDmrSearchResults(query) {
+    searchQueryNow = query;
+    const note = document.getElementById('searchDmrNote');
+    note.textContent = '';
+    let answer;
+    try {
+      const r = await fetch(`/api/dmr/search?q=${encodeURIComponent(query)}`);
+      if (!r.ok) throw new Error(`server answered ${r.status}`);
+      answer = await r.json();
+    } catch (e) {
+      if (searchQueryNow === query) note.textContent = `DMR could not be searched: ${e.message}`;
+      return;
+    }
+    if (searchQueryNow !== query) return;      // a newer search has replaced this one
+    const now = Date.now();
+    for (const d of answer.results || []) {
+      const at = new Date(now - d.agoSeconds * 1000);
+      searchResults.push({
+        _type: 'dmr', _time: `${String(at.getUTCHours()).padStart(2, '0')}${String(at.getUTCMinutes()).padStart(2, '0')}Z`,
+        _age: d.active ? 'ON AIR' : ageFromMs(at.getTime()), _band: '', _mode: '', _freq: `TG ${d.tg}`,
+        _call: d.call || `ID ${d.id}`, _info: d.tgName, _comment: d.name, _source: answer.network, _qrzCall: d.call,
+      });
+    }
+    note.textContent = answer.running
+      ? `DMR: ${(answer.results || []).length} match${(answer.results || []).length === 1 ? '' : 'es'} among stations heard on ${answer.network} in the last ${answer.windowMinutes} minutes.`
+      : 'DMR was not searched: its activity stream is only read while the DMR tab is in use. Open the DMR tab, then search again.';
+    if ((answer.results || []).length) renderSearchResults();
   }
 
   function renderSearchResults() {
@@ -3132,7 +3170,7 @@
       const tr = document.createElement('tr');
       tr.innerHTML = `<td colspan="10" style="text-align:center;color:#555;padding:28px;font-style:italic;">
         Type a callsign, park, band, or any text into the "Search All" box above and press Enter or click Search.
-        Results from Live Spots, POTA, RBN, and Special Events will appear here.
+        Results from Live Spots, POTA, RBN, Special Events, and DMR (while the DMR tab is in use) will appear here.
       </td>`;
       frag.appendChild(tr);
     } else {
@@ -4891,15 +4929,6 @@
     return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
   }
 
-  // Talkgroup name, linked to the talkgroup's page on the network's wiki (purpose, rules, nets)
-  function dmrNameHtml(tg, name) {
-    if (!name) return '<span class="dmr-muted">(not a registered talkgroup)</span>';
-    const url = safeUrl(`${dmrData.infoUrl || ''}${tg}`);
-    return url
-      ? `<a class="contest-rules" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(name)} — opens the ${esc(dmrData.network)} wiki page for talkgroup ${esc(tg)} (new browser tab). Not every talkgroup has a page written.">${esc(name)}</a>`
-      : esc(name);
-  }
-
   function dmrListenHtml(tg) {
     const url = safeUrl(`${dmrData.listenUrl || ''}${tg}`);
     return url
@@ -4923,7 +4952,7 @@
     return `<tr>
       <td><span class="dmr-star${fav ? ' on' : ''}" data-dmr-star="${esc(g.tg)}" title="${fav ? 'Remove from' : 'Add to'} My Talkgroups">${fav ? '&#9733;' : '&#9734;'}</span></td>
       <td class="dmr-tgnum">${esc(g.tg)}</td>
-      <td>${dmrNameHtml(g.tg, g.name)}</td>
+      <td title="${esc(g.name)}">${esc(g.name) || '<span class="dmr-muted">(not a registered talkgroup)</span>'}</td>
       ${dmrCallCell(g.lastCall, '—')}
       <td class="dmr-muted">${when}</td>
       <td class="dmr-muted">${esc(g.count)}</td>
@@ -4939,7 +4968,7 @@
       ${dmrCallCell(t.call, `ID ${t.id}`)}
       <td title="${esc(t.name)}">${esc(t.name)}</td>
       <td class="dmr-tgnum">${esc(t.tg)}</td>
-      <td>${dmrNameHtml(t.tg, t.tgName)}</td>
+      <td title="${esc(t.tgName)}">${esc(t.tgName) || '<span class="dmr-muted">(not a registered talkgroup)</span>'}</td>
       <td class="dmr-muted">${esc(t.via) || '—'}</td>
       <td>${dmrListenHtml(t.tg)}</td>
     </tr>`;
@@ -4962,7 +4991,7 @@
       state = 'connecting…';
     }
     document.getElementById('dmrSource').innerHTML =
-      `Source: ${net} last-heard stream — ${state} Registered (named) talkgroups only, group voice calls only; key-ups under 2 seconds are ignored. Talkgroup names open the ${net} wiki; Listen links open ${net} Hoseline.`;
+      `Source: ${net} last-heard stream — ${state} Registered (named) talkgroups only, group voice calls only; key-ups under 2 seconds are ignored. Listen links open ${net} Hoseline.`;
   }
 
   function renderDmrTab() {
@@ -4980,7 +5009,7 @@
     const talking = (dmrData.talking || []).filter(t => (!favOnly || isFav(t.tg)) && matches(t.call, t.name, t.tg, t.tgName));
 
     const fill = (id, rows, html, countText) => {
-      document.getElementById(`dmr${id}Rows`).innerHTML = rows.map(html).join('');
+      document.getElementById(`dmr${id}Rows`).innerHTML = dmrSorted(rows, id).map(html).join('');
       document.getElementById(`dmr${id}Count`).textContent = countText;
       document.getElementById(`dmr${id}Section`).style.display = rows.length ? '' : 'none';
     };
@@ -5031,6 +5060,34 @@
     // After the click event that follows this mouseup has been delivered
     if (dmrRenderPending) setTimeout(() => { if (currentTab === 'dmr') renderDmrTab(); }, 0);
   });
+
+  // Column sorting. Each DMR table keeps its own choice; with none chosen it uses its built-in order
+  // (My Talkgroups: on air first, then talk time; Talking Now: longest first; Busiest: talk time).
+  // Clicking a header cycles ascending -> descending -> built-in order, as on the other tabs.
+  const dmrSortStates = { Fav: { col: null, dir: 'asc' }, Now: { col: null, dir: 'asc' }, Busy: { col: null, dir: 'asc' } };
+  const DMR_SORT_KEYS = {
+    call: t => t.call || `ID ${t.id}`,   // as displayed: stations with no registered callsign show their radio ID
+    when: g => g.active ? -1 : g.lastAgoSeconds == null ? Infinity : g.lastAgoSeconds,   // on air, then most recent
+  };
+  function dmrSorted(rows, id) {
+    const state = dmrSortStates[id];
+    if (!state.col) return rows;
+    const key = DMR_SORT_KEYS[state.col] || (r => r[state.col]);
+    const sign = state.dir === 'asc' ? 1 : -1;
+    return [...rows].sort((a, b) => {
+      const av = key(a), bv = key(b);
+      const cmp = (typeof av === 'number' && typeof bv === 'number')
+        ? (av === bv ? 0 : av < bv ? -1 : 1)
+        : String(av || '').localeCompare(String(bv || ''), undefined, { sensitivity: 'base' });
+      return (cmp || a.tg - b.tg) * sign;
+    });
+  }
+  for (const id of Object.keys(dmrSortStates)) {
+    const tableId = `dmr${id}Table`;
+    const onHeader = makeSortHandler(dmrSortStates[id],
+      () => updateTabSortIndicators(tableId, 'data-dcol', dmrSortStates[id]), renderDmrTab, 'data-dcol');
+    document.querySelectorAll(`#${tableId} th[data-dcol]`).forEach(th => th.addEventListener('click', () => onHeader(th.dataset.dcol)));
+  }
   loadDmrFavorites();
   window.addEventListener('blur', () => { dmrMouseDown = false; });   // button released outside the window
 

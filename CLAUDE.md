@@ -705,7 +705,7 @@ Tabs are reordered by dragging directly in the tab bar. There is no separate Lay
 
 # Search All Sources
 
-Global search from toolbar and Search tab. Searches Live Spots, POTA, RBN, Special Events (and QRZ cache). Supports callsign, park ref, frequency, band, mode, spotter/skimmer, freeform text.
+Global search from toolbar and Search tab. Searches Live Spots, POTA, RBN, Special Events, DMR (see DMR Tab) (and QRZ cache). Supports callsign, park ref, frequency, band, mode, spotter/skimmer, freeform text.
 
 ---
 
@@ -866,7 +866,7 @@ Tab ID: `dmr`. Label: `DMR`. Participates in custom tab ordering. Not tied to Co
 * Never connect to Hoseline's audio stream or play audio inside Spot On. "Listen" is a link that opens Hoseline itself (`DMR_LISTEN_URL` + talkgroup number) in a new browser tab.
 * Private calls are never kept or shown — group voice calls only.
 * Only registered talkgroups (ones the network publishes a name for) are listed. Unnamed numbers are a repeater's or one operator's own channel and are left out, unless the user starred that number.
-* The talkgroup name links to its page on the BrandMeister wiki (`DMR_INFO_URL` + number), opened by the user's browser. The wiki blocks scripted access — never fetch it from the server. Not every talkgroup has a page written; the link's tooltip says so.
+* Talkgroup names are plain text. A link from each name to its BrandMeister wiki page was tried and removed at the owner's request (it added no value: most talkgroups have no page written). The wiki also blocks scripted access — never fetch it from the server.
 
 **What the server keeps** (the stream is about 20 messages a second; browsers never get it raw):
 * `dmrActive` — transmissions in progress, by session. Dropped if no end is reported within `DMR_SESSION_TIMEOUT_MS`.
@@ -876,12 +876,12 @@ Tab ID: `dmr`. Label: `DMR`. Participates in custom tab ordering. Not tied to Co
 
 **Honest state:** `health.status` is `IDLE`, `CONNECTING`, `OK` or `DOWN` (with the reason). A lost or silent stream (no data for `DMR_STALL_MS`) is reconnected with a growing delay (5 s to 5 min) and the tab's source line says in red that the lists are not live. Because counting starts when the tab is first opened, the source line says so until a full 15 minutes have been counted. Unreadable messages are counted and shown, never dropped silently.
 
-**Tab UI:** filter bar (My talkgroups only, Search, Clear, Add talkgroup by number) → **My Talkgroups** (starred, always listed) → **Talking Now** → **Busiest Talkgroups — Last 15 Minutes** → source line. Callsigns are clickable for QRZ / dupe check; stations with no registered callsign show as "ID nnnnnnn". Starred talkgroups are saved in the browser (localStorage `dxspots_dmr_favs`, max 100). The lists redraw every 3 s; a redraw is held while the mouse button is down so a click always lands on the row that was pressed.
+**Tab UI:** filter bar (My talkgroups only, Search, Clear, Add talkgroup by number) → **My Talkgroups** (starred, always listed) → **Talking Now** → **Busiest Talkgroups — Last 15 Minutes** → source line. Callsigns are clickable for QRZ / dupe check; stations with no registered callsign show as "ID nnnnnnn". Starred talkgroups are saved in the browser (localStorage `dxspots_dmr_favs`, max 100). All three tables have sortable columns (`data-dcol`, `dmrSortStates`, shared `makeSortHandler`): click cycles ascending → descending → built-in order. Built-in order: My Talkgroups on air first then talk time; Talking Now longest first; Busiest by talk time in the last 15 minutes, ties by number of transmissions. The lists redraw every 3 s; a redraw is held while the mouse button is down so a click always lands on the row that was pressed.
 
-DMR activity is not included in Search All (it changes every few seconds).
+**Search All** includes DMR: `GET /api/dmr/search?q=` returns stations heard on registered talkgroups in the last 15 minutes (talking now or finished), matched on callsign, name, talkgroup number or talkgroup name — one row per station and talkgroup, max 200. The browser adds them to the Search tab when the answer arrives. The stream only runs while the DMR tab is in use, so when it is closed the Search tab says DMR was not searched (`#searchDmrNote`) rather than showing an empty result as if nobody was heard.
 
 - Browser → server WS message `dmr_watch` `{ on, favorites[] }` (sent on tab switches, favorite changes and reconnect)
-- Server → browser WS message `dmr_refresh` `{ talking, talkingTotal, talkgroups, activeTalkgroups, transmissions, health, network, listenUrl, infoUrl, windowMinutes }`
+- Server → browser WS message `dmr_refresh` `{ talking, talkingTotal, talkgroups, activeTalkgroups, transmissions, health, network, listenUrl, windowMinutes }`
 
 ## SOTA Removed
 
