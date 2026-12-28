@@ -104,6 +104,7 @@ const NET_FAVORITE_FREQ_TOLERANCE_KHZ = 5;
 const NET_STARTING_SOON_MS     = 5 * 60 * 1000;   // a net this close to its start counts as on the air
 const NET_ASSUMED_LENGTH_MS    = HOUR_MS;         // a scheduled net is taken to run this long
 const NET_UPCOMING_WINDOW_MS   = 4 * HOUR_MS;     // "Coming Soon": starts within this time
+const NET_FREQ_MHZ_BELOW       = 1000;            // a listed frequency under this is MHz, not kHz
 const NET_LAYOUT_UNKNOWN_MSG   = 'No nets could be read from the page (page layout not recognized). Showing the last list that loaded.';
 
 // Special Events titles cut from long descriptions
@@ -708,6 +709,7 @@ function getCompositeStatus() {
   const connected = [];
   const errored   = [];
   const details   = {};   // name -> plain-text reason, for errored sources that have one
+  const retry     = {};   // name -> { reason, inMs }: a lost telnet link waiting to connect again
   const running   = [];   // sources that are working or starting (an errored one can be started again)
   let hasLive = false, hasError = false, hasConnecting = false;
 
@@ -718,6 +720,8 @@ function getCompositeStatus() {
     if (failing) {
       hasError = true; errored.push(name);
       if (src.detail || src.warning) details[name] = src.detail || src.warning;
+      // Time left, not a clock time: the browser's clock may differ from this PC's (LAN mode)
+      if (src.status === 'error' && src.retryAt) retry[name] = { reason: src.lostReason || '', inMs: Math.max(0, src.retryAt - Date.now()) };
     } else running.push(name);
     if (['connecting', 'logging_in', 'polling'].includes(src.status))        hasConnecting = true;
   }
@@ -729,7 +733,7 @@ function getCompositeStatus() {
   else if (hasConnecting)        status = 'connecting';
   else                           status = 'disconnected';
 
-  return { status, connected, errored, details, running };
+  return { status, connected, errored, details, retry, running };
 }
 
 function broadcastCompositeStatus() {
@@ -779,7 +783,7 @@ function telnetLost(src, reason) {
   const lasted = src.liveSince && Date.now() - src.liveSince >= TELNET_STABLE_LOGIN_MS;
   const delay  = (lasted || !src.retryDelayMs) ? TELNET_RECONNECT_MIN_MS : src.retryDelayMs;
   src.retryDelayMs = Math.min(delay * 2, TELNET_RECONNECT_MAX_MS);
-  Object.assign(src, { status: 'error', liveSince: 0, warning: '',
+  Object.assign(src, { status: 'error', liveSince: 0, warning: '', lostReason: reason, retryAt: Date.now() + delay,
                        detail: `${reason} Trying again in ${formatDelay(delay)}.` });
   sayTo('', `${src.config.name}: ${src.detail}`);
   broadcastCompositeStatus();
@@ -835,7 +839,7 @@ function openTelnetSocket(src, handlers = src.telnetHandlers) {
   src.telnetHandlers = handlers;
   const { onData, onConnected, onNoPrompt, idleTimeoutMs } = handlers;
   const srcName = src.config.name;
-  Object.assign(src, { status: 'connecting', buffer: '', detail: '', warning: '', callsignSent: false, overflowNoted: false });
+  Object.assign(src, { status: 'connecting', buffer: '', detail: '', warning: '', callsignSent: false, overflowNoted: false, retryAt: 0 });
   const sock = net.createConnection({ host: src.config.host, port: src.config.port }, () => {
     if (!mine()) return;
     src.status = 'logging_in';
@@ -2800,8 +2804,6 @@ function modeFromText(text) {
   if (/\bDIGI\b|\bDIGITAL\b|\bJS8\b/.test(t)) return 'Digital';
   return '';
 }
-
-const NET_FREQ_MHZ_BELOW = 1000;
 
 function parseFreqKhz(text) {
   if (!text) return null;

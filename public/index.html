@@ -69,6 +69,15 @@
     flex-shrink: 0; font-family: Consolas, monospace; font-size: 12px;
     flex-wrap: wrap; row-gap: 2px;
   }
+  /* Where everything fits on one row, keep it to one row: a solar message arriving after the page
+     loaded used to wrap the bar, push the tabs down under the pointer and make a click miss. The
+     message is cut short instead (its full text is its tooltip). Narrower windows keep wrapping. */
+  @media (min-width: 1000px) {
+    #clockBar { flex-wrap: nowrap; white-space: nowrap; }
+    #clockBar > *, #clockBarSolar > * { flex-shrink: 0; }
+    #clockBar > #clockBarSolar { flex-shrink: 1; min-width: 0; overflow: hidden; }
+    #clockBarSolar > .prop-age { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  }
   .clock-item  { color: #7eb8f7; }
   .clock-label { color: #7a9ab5; }
 
@@ -494,7 +503,9 @@
     padding: 6px 8px; display: flex; gap: 4px; align-items: flex-start;
   }
   .fd-matrix-col { flex: 1 1 0; min-width: 0; }
-  .fd-section-table { width: 100%; border-collapse: collapse; }
+  .fd-section-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  /* Section names get all the width the code and the three lights leave (see FD_SECTION_COLS) */
+  .fd-section-table td.fd-sec-name { font-size: 11px; color: #9aa3b5; white-space: normal; line-height: 1.25; }
   .fd-section-table thead th { font-size: 11px; padding: 3px 4px; text-align: center; color: #7eb8f7; border-bottom: 1px solid #2a2a4a; }
   .fd-section-table thead th.sec-hdr { text-align: left; }
   .fd-section-table td { padding: 1px 3px; border-bottom: 1px solid #111; }
@@ -520,6 +531,8 @@
   #seRefreshBar button { padding:2px 10px; font-size:11px; }
   /* Heard Today / Source Health sections reuse the .nets-section look */
   #seWrapper .nets-section-body { max-height: 26vh; overflow-y: auto; }
+  /* A date with its Partial / ≈ mark may take a second line on a narrow window rather than be cut off */
+  #seTable td.time { white-space: normal; }
   #seHeardTable, #seHealthTable { table-layout: fixed; }
   #seHeardTable th:nth-child(1) { width: 10%; } #seHeardTable th:nth-child(2) { width: 9%; }
   #seHeardTable th:nth-child(3) { width: 30%; } #seHeardTable th:nth-child(4) { width: 7%; }
@@ -805,11 +818,11 @@
 
 <header>
   <h1>Spot On</h1>
-  <button id="btnConfigure">Configure</button>
-  <button id="btnConnect">Connect</button>
-  <button id="btnDisconnect" disabled>Disconnect</button>
-  <label id="dupeToggleLabel"><input type="checkbox" id="dupeToggle"> Dupe Mode</label>
-  <button id="btnShowDupePanel">Dupe Panel</button>
+  <button id="btnConfigure" title="Settings: your callsign and location, the clock, QRZ lookups, dupe checking and the list of spot sources">Configure</button>
+  <button id="btnConnect" title="Start collecting spots from the sources ticked in Configure">Connect</button>
+  <button id="btnDisconnect" disabled title="Stop collecting spots from all sources">Disconnect</button>
+  <label id="dupeToggleLabel" title="When ticked, clicking a callsign checks your HRD logbook to see if you have already worked that station"><input type="checkbox" id="dupeToggle"> Dupe Mode</label>
+  <button id="btnShowDupePanel" title="Open the dupe-check window to look up any callsign in your HRD logbook">Dupe Panel</button>
   <span id="statusBadge" class="disconnected">Disconnected</span>
 </header>
 
@@ -834,7 +847,7 @@
     <span class="input-x-wrap">
       <input type="text" id="globalSearchInput" placeholder="callsign, park, band…">
     </span>
-    <button id="btnGlobalSearch">Search</button>
+    <button id="btnGlobalSearch" title="Search every tab for a callsign, park, band or any word; results open on the Search tab">Search</button>
   </div>
 </div>
 <div id="propTooltip"></div>
@@ -2289,6 +2302,22 @@
     search:   'Search',
     console:  'Console',
   };
+  // Hover text for each tab: what it shows, in plain words, for a first-time user
+  const TAB_TIP_DRAG = ' (Drag a tab left or right to change the order.)';
+  const TAB_TIPS = {
+    spots:    'Stations other hams are reporting on the air right now, from the DX clusters and DX Summit.',
+    pota:     'Parks on the Air: stations operating from parks right now.',
+    rbn:      'Reverse Beacon Network: stations heard by automatic receivers around the world. Start it with the buttons on this tab.',
+    se:       'Special event stations: scheduled events from the ARRL and other calendars, and which ones were heard today.',
+    nets:     'Ham radio nets on the air now or starting soon, plus your favorite nets.',
+    news:     'Ham radio news headlines. Click a headline to read the story on its website.',
+    contests: 'Radio contests on this week, with a link to each contest\'s rules.',
+    dmr:      'DMR digital voice: who is talking now on the BrandMeister network.',
+    colonies: '13 Colonies event: spots of the special stations you still need, and your worked chart.',
+    fd:       'Field Day: spots of the sections you still need, and your worked chart for each band.',
+    search:   'Results of Search All (the search box at the top right).',
+    console:  'Technical messages from Spot On and the spot sources. Useful when something does not work.',
+  };
   const DEFAULT_TAB_ORDER = Object.keys(TAB_DEFS);
   const KEY_TAB_ORDER = 'dxspots_taborder';
   let tabOrder = [...DEFAULT_TAB_ORDER];
@@ -2455,22 +2484,29 @@
     const bar = document.getElementById('tabBar');
     bar.innerHTML = '';
     let dragSrcIdx = null;
+    let reordered = false;   // a drop moved a tab (the bar is then rebuilt)
 
     tabOrder.forEach((id, idx) => {
       const btn = document.createElement('button');
       btn.className = 'tab-btn' + (id === currentTab ? ' active' : '');
       btn.dataset.tab = id;
       btn.textContent = TAB_DEFS[id];
+      btn.title = (TAB_TIPS[id] || '') + TAB_TIP_DRAG;
       btn.draggable = true;
 
       btn.addEventListener('dragstart', e => {
         dragSrcIdx = idx;
+        reordered = false;
         e.dataTransfer.effectAllowed = 'move';
         setTimeout(() => btn.classList.add('dragging'), 0);
       });
-      btn.addEventListener('dragend', () => {
+      btn.addEventListener('dragend', e => {
         btn.classList.remove('dragging');
         bar.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('drag-over'));
+        // A hand that moves a few pixels during a click starts a drag, and the browser then sends no
+        // click. Released over the same tab with nothing moved: it was meant as a click, so open the tab.
+        const r = btn.getBoundingClientRect();
+        if (!reordered && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) switchTab(id);
       });
       btn.addEventListener('dragover', e => {
         e.preventDefault();
@@ -2481,6 +2517,7 @@
       btn.addEventListener('drop', e => {
         e.preventDefault();
         if (dragSrcIdx === null || dragSrcIdx === idx) return;
+        reordered = true;
         const moved = tabOrder.splice(dragSrcIdx, 1)[0];
         tabOrder.splice(idx, 0, moved);
         saveTabOrder();
@@ -2776,10 +2813,14 @@
     const btnConnect    = document.getElementById('btnConnect');
     const btnDisconnect = document.getElementById('btnDisconnect');
     badge.className = status;
-    runningSourceNames = new Set(data && data.running ? data.running : []);
+    // Source lists hold names; an entry sent as an object ({ name, ... }) still shows its name, never "[object Object]"
+    const sourceNames = list => (Array.isArray(list) ? list : [])
+      .map(x => typeof x === 'string' ? x : x && typeof x === 'object' ? String(x.name || x.source || '') : String(x ?? ''))
+      .filter(Boolean);
+    runningSourceNames = new Set(sourceNames(data && data.running));
     if (currentTab === 'rbn') renderRbnControls();
-    const connected = (data && data.connected || []).join(', ');
-    const errored   = (data && data.errored   || []).join(', ');
+    const connected = sourceNames(data && data.connected).join(', ');
+    const errored   = sourceNames(data && data.errored).join(', ');
     switch (status) {
       case 'connected':
         badge.textContent = connected ? `Connected: ${connected}` : 'Connected';
@@ -2824,7 +2865,7 @@
       else if (msg.type === 'dmr_refresh')         { dmrData = msg.data; if (currentTab === 'dmr') renderDmrTab(); }
       else if (msg.type === 'rbn_spot')     { addRbnSpot(msg.data); }
       else if (msg.type === 'skimmer_list') { mergeSkimmerList(msg.data); }
-      else if (msg.type === 'status')       { statusData = msg.data; updateStatus(msg.data.status, msg.data); rerenderSpotTabForStatus(); }
+      else if (msg.type === 'status')       { statusData = msg.data; statusReceivedAt = Date.now(); updateStatus(msg.data.status, msg.data); rerenderSpotTabForStatus(); }
       else if (msg.type === 'console')      { appendConsoleLine(msg.data.line, msg.data.parsed, msg.data.source, msg.data.http); }
       else if (msg.type === 'error')        { appendConsoleLine('ERROR: ' + msg.data.message, false, '', false); }
     };
@@ -2880,14 +2921,29 @@
 
   // Spots arrive in bursts (cluster history, RBN). Redrawing a whole table for every spot
   // stalled the page, so redraws are coalesced: one per table per RENDER_COALESCE_MS.
+  // A redraw while the mouse button is down would replace the row that was pressed, and the browser
+  // then sends no click at all (a callsign click on a busy Live Spots or RBN table was lost). So these
+  // redraws wait until the button is released, as the DMR tab does for its own lists.
   const pendingRenders = new Map();
+  const heldRenders = new Set();
+  let pointerHeld = false;
   function scheduleRender(renderFn) {
     if (pendingRenders.has(renderFn)) return;
     pendingRenders.set(renderFn, setTimeout(() => {
       pendingRenders.delete(renderFn);
-      renderFn();
+      if (pointerHeld) heldRenders.add(renderFn); else renderFn();
     }, RENDER_COALESCE_MS));
   }
+  function releaseHeldRenders() {
+    pointerHeld = false;
+    if (!heldRenders.size) return;
+    // After the click event that follows this mouseup has been delivered
+    setTimeout(() => { const fns = [...heldRenders]; heldRenders.clear(); fns.forEach(fn => fn()); }, 0);
+  }
+  document.addEventListener('mousedown', e => { if (e.button === 0) pointerHeld = true; }, true);
+  document.addEventListener('mouseup', e => { if (e.button === 0) releaseHeldRenders(); }, true);
+  document.addEventListener('dragend', releaseHeldRenders, true);   // a drag (tab reordering) ends with no mouseup
+  window.addEventListener('blur', releaseHeldRenders);   // button released outside the window
 
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -2932,6 +2988,7 @@
   // The last status the server sent (sources connected / errored / running). Tabs use it to say
   // what an empty table means and to show each RBN feed's real state.
   let statusData = null;
+  let statusReceivedAt = 0;   // when statusData arrived: its retry times count from then
   function feedsConnected() {
     return !!(ws && ws.readyState === WebSocket.OPEN && statusData &&
               ['connected', 'partial', 'connecting'].includes(statusData.status));
@@ -3350,7 +3407,7 @@
     if (rbnSpots.length) return `No spots match the filters. Press Clear to see all ${rbnSpots.length}.`;
     const states = loadSources().filter(s => s.type === 'rbn-telnet').map(s => rbnFeedState(s.name).state);
     if (states.includes('running'))      return 'RBN feed started — waiting for skimmer reports…';
-    if (states.includes('reconnecting')) return 'The RBN feed is reconnecting — reports appear here when it is back (see above).';
+    if (states.includes('reconnecting')) return 'Lost the connection to the Reverse Beacon Network. Spot On keeps trying (see above); reports appear here when it is back.';
     return 'Press Start next to an RBN feed above to see skimmer reports. RBN is busy: hundreds of reports a minute.';
   }
 
@@ -3722,6 +3779,10 @@
     cb.checked = enabled;
     label.classList.toggle('active', enabled);
     if (cfgCb) cfgCb.checked = enabled;
+    // An open Dupe panel must not keep saying "turned off" after it was turned on (or the reverse)
+    const badge = document.getElementById('dupeStatusBadge');
+    if (enabled && badge.textContent === DUPE_OFF_TEXT) showDupeStatus(DUPE_READY_TEXT, 'loading');
+    else if (!enabled && badge.textContent === DUPE_READY_TEXT) showDupeStatus(DUPE_OFF_TEXT, 'loading');
   }
 
   async function initDupeConfig() {
@@ -3802,6 +3863,7 @@
   }
 
   const DUPE_OFF_TEXT = 'Dupe checking is turned off. Tick Dupe Mode (top of the window) or enable it in Configure.';
+  const DUPE_READY_TEXT = 'Enter a callsign above and click Check';
   let dupeCheckSeq = 0;   // a newer check makes the answer of an older one irrelevant
 
   async function doDupeCheck(call, band, mode) {
@@ -3922,10 +3984,25 @@
       const map = (d.details && typeof d.details === 'object') ? d.details
                 : (d.detail && typeof d.detail === 'object') ? d.detail : {};
       const detail = (entry && typeof entry === 'object' && entry.detail) || map[name] || '';
-      return { state: 'reconnecting', detail: String(detail) };
+      // retry: { reason, inMs } when the server is waiting to connect again (inMs counts from when the status arrived)
+      const r = d.retry && typeof d.retry === 'object' ? d.retry[name] : null;
+      const retryAt = r && Number.isFinite(r.inMs) ? statusReceivedAt + r.inMs : 0;
+      return { state: 'reconnecting', detail: String(detail), reason: r && r.reason ? String(r.reason) : '', retryAt };
     }
     return { state: runningSourceNames.has(name) ? 'running' : 'stopped', detail: '' };
   }
+
+  // "45 seconds" / "3 minutes" until a retry time; "a moment" once it is due
+  function retryInText(at) {
+    const s = Math.ceil((at - Date.now()) / 1000);
+    if (s <= 0) return 'a moment';
+    if (s < 120) return `${s} second${s === 1 ? '' : 's'}`;
+    return `${Math.ceil(s / 60)} minutes`;
+  }
+  // Count the RBN retry wait down in place (only the number changes, so the buttons are never redrawn under a click)
+  setInterval(() => {
+    document.querySelectorAll('#rbnStatusNote .rbn-retry-in').forEach(el => { el.textContent = retryInText(Number(el.dataset.at)); });
+  }, 1000);
 
   function renderRbnControls() {
     const el = document.getElementById('rbnStatusNote');
@@ -3934,14 +4011,18 @@
     if (!rbnSources.length) { el.textContent = 'No RBN feeds configured'; return; }
 
     el.innerHTML = rbnSources.map(s => {
-      const { state, detail } = rbnFeedState(s.name);
+      const { state, detail, reason, retryAt } = rbnFeedState(s.name);
+      const LOST = 'Lost the connection to the Reverse Beacon Network.';
       const stateText = state === 'running' ? 'running'
-                      : state === 'reconnecting' ? `reconnecting — ${detail || 'the connection was lost'}`
+                      : state === 'reconnecting' ? (retryAt ? `${LOST} ${reason}`.trim() : `${LOST} ${detail || 'Trying again shortly.'}`)
                       : 'stopped';
+      // With a retry time the wait counts down live (see retryInText)
+      const wait  = state === 'reconnecting' && retryAt
+        ? ` Trying again in <span class="rbn-retry-in" data-at="${retryAt}">${esc(retryInText(retryAt))}</span>.` : '';
       const dot   = `<span class="rbn-feed-dot rbn-feed-${state}">&#9679;</span>`;
-      const label = `<span class="rbn-feed-name rbn-feed-${state}" title="${esc(stateText)}">${esc(s.name)}: ${esc(stateText)}</span>`;
+      const label = `<span class="rbn-feed-name rbn-feed-${state}" title="${esc(stateText)}">${esc(s.name)}: ${esc(stateText)}${wait}</span>`;
       const start = (text, tip) => `<button class="rbn-src-btn rbn-src-start" data-action="start" data-name="${esc(s.name)}" title="${tip}">${text}</button>`;
-      const stop  = `<button class="rbn-src-btn rbn-src-stop" data-action="stop" data-name="${esc(s.name)}" title="${state === 'reconnecting' ? 'Stop trying to reconnect this feed' : 'Stop this feed'}">Stop</button>`;
+      const stop  = `<button class="rbn-src-btn rbn-src-stop" data-action="stop" data-name="${esc(s.name)}" title="${state === 'reconnecting' ? 'Stop trying to connect this feed again' : 'Stop this feed'}">Stop</button>`;
       const btn   = state === 'stopped' ? start('Start', 'Start this feed')
                   : state === 'reconnecting' ? start('Retry now', 'Connect this feed again now instead of waiting') + stop
                   : stop;
@@ -4152,10 +4233,17 @@
     const qc = (qrzEnabled || dupeEnabled) ? ' qrz-link' : '';
     const frag = document.createDocumentFragment();
     if (visible.length === 0) {
+      // Say why the table is empty: nothing heard yet, all heard ones already worked, or the filters
+      const why = !coloniesSpots.length
+        ? 'No qualifying 13 Colonies spots yet. Spots for K2A–K2M, WM3PEN, GB13COL, and TM13COL will appear here automatically from any active source.'
+        : !unworked.length
+          ? (coloniesSpots.length === 1
+              ? 'The one 13 Colonies spot heard is for a station and mode you have already marked worked, so it is not shown.'
+              : `All ${coloniesSpots.length} 13 Colonies spots heard are for stations and modes you have already marked worked, so none are shown.`) +
+            ' Click a green light above to mark it not worked again.'
+          : `None of the ${unworked.length} spot${unworked.length === 1 ? '' : 's'} you still need match the filters. Press Clear to see them all.`;
       const tr = document.createElement('tr');
-      tr.innerHTML = `<td colspan="10" style="text-align:center;color:#555;padding:28px;font-style:italic;">
-        No qualifying 13 Colonies spots yet. Spots for K2A–K2M, WM3PEN, GB13COL, and TM13COL will appear here automatically from any active source.
-      </td>`;
+      tr.innerHTML = `<td colspan="10" style="text-align:center;color:#8f9bb0;padding:28px;font-style:italic;">${esc(why)}</td>`;
       frag.appendChild(tr);
     } else {
       for (const s of visible) {
@@ -4335,12 +4423,14 @@
     tbody.appendChild(frag);
   }
 
+  // Column widths of a section table (fixed layout): code, name (the rest), Voice, Digital, CW lights
+  const FD_SECTION_COLS = '<colgroup><col style="width:40px"><col><col style="width:24px"><col style="width:24px"><col style="width:24px"></colgroup>';
   function buildFdSectionCol(sections, band, w) {
     const wrap = document.createElement('div');
     wrap.className = 'fd-matrix-col';
     const table = document.createElement('table');
     table.className = 'fd-section-table';
-    table.innerHTML = `<thead><tr>
+    table.innerHTML = `${FD_SECTION_COLS}<thead><tr>
       <th class="sec-hdr" colspan="2">Section</th>
       <th title="Voice">V</th><th title="Digital">D</th><th title="CW">C</th>
     </tr></thead>`;
@@ -4349,7 +4439,7 @@
       const tr = document.createElement('tr');
       let html =
         `<td style="font-family:Consolas,monospace;font-size:11px;font-weight:700;color:#e6e6e6;white-space:nowrap;min-width:28px">${esc(s.code)}</td>` +
-        `<td style="font-size:10px;color:#888;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:90px">${esc(s.name)}</td>`;
+        `<td class="fd-sec-name" title="${esc(s.name)}">${esc(s.name)}</td>`;
       for (const mode of FD_AWARD_MODES) {
         const worked = !!w[fdWorkedKey(band, s.code, mode)];
         html += `<td style="text-align:center"><span class="mat-light ${worked ? 'worked' : 'wanted'}" data-fdsec="${esc(s.code)}" data-fdmode="${esc(mode)}" title="${esc(band)} ${esc(s.code)} ${esc(mode)}">&#9679;</span></td>`;
@@ -4408,7 +4498,7 @@
       wrap.className = 'fd-matrix-col';
       const table = document.createElement('table');
       table.className = 'fd-section-table';
-      table.innerHTML = `<thead><tr>
+      table.innerHTML = `${FD_SECTION_COLS}<thead><tr>
         <th class="sec-hdr" colspan="2">Section</th>
         <th title="Voice">V</th><th title="Digital">D</th><th title="CW">C</th>
       </tr></thead>`;
@@ -4417,7 +4507,7 @@
         const tr = document.createElement('tr');
         let html =
           `<td style="font-family:Consolas,monospace;font-size:11px;font-weight:700;color:#e6e6e6;white-space:nowrap;min-width:28px">${esc(s.code)}</td>` +
-          `<td style="font-size:10px;color:#888;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:90px">${esc(s.name)}</td>`;
+          `<td class="fd-sec-name" title="${esc(s.name)}">${esc(s.name)}</td>`;
         for (const mode of FD_AWARD_MODES) {
           const worked = !!anyWorked[`${s.code}:${mode}`];
           html += `<td style="text-align:center"><span class="mat-light ${worked ? 'worked' : 'wanted'}" title="Any band — ${esc(s.code)} ${esc(mode)}">&#9679;</span></td>`;
@@ -5976,7 +6066,10 @@
       if (!sources.length) srcObj.isDefault = true;
       sources.push(srcObj);
     } else {
-      srcObj.isDefault = sources[editingSourceIdx].isDefault;
+      const before = sources[editingSourceIdx];
+      srcObj.isDefault = before.isDefault;
+      // ARRL's page limit has no box in this form: keep it while the source stays the same type
+      if (before.type === type && before.maxPages !== undefined) srcObj.maxPages = before.maxPages;
       sources[editingSourceIdx] = srcObj;
     }
     saveSources(sources); closeSourceEditPanel(); renderSourceList();
@@ -6463,7 +6556,7 @@
   document.getElementById('btnShowDupePanel').addEventListener('click', () => {
     const badge = document.getElementById('dupeStatusBadge');
     showDupePanel();
-    if (badge.textContent === 'Loading…') showDupeStatus(dupeEnabled ? 'Enter a callsign above and click Check' : DUPE_OFF_TEXT, 'loading');
+    if (badge.textContent === 'Loading…') showDupeStatus(dupeEnabled ? DUPE_READY_TEXT : DUPE_OFF_TEXT, 'loading');
     document.getElementById('dupeManualCall').focus();
   });
 
@@ -6635,19 +6728,26 @@
   // first time a table is actually on screen (a hidden tab has no width to measure), from a share
   // per column: free text (Comment, Name, Event…) wide, short values (Time, Band, Mode…) narrow.
   // Dragging the line between two columns moves width from one to the other; nothing else changes.
-  const COL_MIN_PX      = 56;   // narrowest default width (fits "Mode" plus the sort arrow)
+  const COL_MIN_PX      = 60;   // narrowest default width (fits "Mode", a "Digital" pill or "160m" plus the sort arrow)
   const COL_DRAG_MIN_PX = 30;   // a user may drag a column narrower than that
+  // [label, share of the spare width, own minimum width in px (COL_MIN_PX when not given)]
   const COL_WEIGHTS = [
     [/^(comments?|event|notes|error|details|description)$/i, 5],
     [/^(raw|park name|net name|location|info|schedule|bands heard)$/i, 3],
     [/^(freq \/ band|qsl \/ cert)$/i, 2.2],
-    [/^(dx call|callsign|activator|heard call|station|spotter|skimmer|source|spot time|last refresh|last heard|actions|start|end)$/i, 1.7],
-    [/^(time|freq|park|status|elapsed|type|website)$/i, 1.1],
+    [/^actions$/i, 1.7, 280],                 // Active Nets: Spots, Copy Freq, QRZ and Site side by side
+    [/^mode$/i, 0.8, 72],                     // a "Digital" / "Voice" pill
+    [/^(start|end)$/i, 1.7, 120],             // "Dec 20, 2026" plus a date-quality mark
+    [/^(dx call|callsign|activator|heard call|station|spotter|skimmer|source|spot time|last refresh|last heard)$/i, 1.7],
+    [/^status$/i, 1.1, 100],                  // "DATE UNKNOWN", "ACTIVE?" pills
+    [/^(time|freq|park)$/i, 1.1, 90],         // "14074.0", "US-10234" in a monospace font, "3.940 MHz"
+    [/^website$/i, 1.1, 76],
+    [/^(elapsed|type)$/i, 1.1],
   ];
-  function colWeight(th) {
+  function colRule(th) {
     const label = th.textContent.replace(/[^\w /]/g, '').trim();
-    for (const [re, w] of COL_WEIGHTS) if (re.test(label)) return w;
-    return 0.8;   // Age, Band, Mode, counts, ★
+    for (const [re, w, min] of COL_WEIGHTS) if (re.test(label)) return { weight: w, min: min || COL_MIN_PX };
+    return { weight: 0.8, min: COL_MIN_PX };   // Age, Band, Mode, counts, ★
   }
   const visibleThs = table => [...table.querySelectorAll('thead th')].filter(th => getComputedStyle(th).display !== 'none');
 
@@ -6655,10 +6755,20 @@
     const ths = visibleThs(table);
     const tableW = table.parentElement ? table.parentElement.clientWidth : table.offsetWidth;
     if (!ths.length || tableW <= 0) return false;
-    const weights = ths.map(colWeight);
-    const total   = weights.reduce((a, b) => a + b, 0);
-    // Share the width by weight, never below the minimum, then scale back to exactly 100 %
-    const px  = weights.map(w => Math.max(COL_MIN_PX, tableW * w / total));
+    const rules = ths.map(colRule);
+    // Share the width by weight. A column whose share is below its minimum gets its minimum and the
+    // rest is shared again among the others, so narrow windows never squeeze a column below its
+    // minimum (only when even the minimums do not fit is everything scaled down to 100 %).
+    const atMin = rules.map(() => false);
+    let px = [];
+    for (let pass = 0; pass <= rules.length; pass++) {
+      const spare  = tableW - rules.reduce((a, r, i) => a + (atMin[i] ? r.min : 0), 0);
+      const weight = rules.reduce((a, r, i) => a + (atMin[i] ? 0 : r.weight), 0);
+      px = rules.map((r, i) => atMin[i] ? r.min : Math.max(0, spare) * r.weight / (weight || 1));
+      const under = rules.map((r, i) => !atMin[i] && px[i] < r.min);
+      if (!under.includes(true)) break;
+      under.forEach((u, i) => { if (u) atMin[i] = true; });
+    }
     const sum = px.reduce((a, b) => a + b, 0);
     ths.forEach((th, i) => {
       th.style.width = (100 * px[i] / sum).toFixed(3) + '%';
