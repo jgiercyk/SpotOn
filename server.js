@@ -111,6 +111,31 @@ const CONTEST_POLL_MS   = 6 * HOUR_MS;
 const CONTEST_LINK_RE   = /^https:\/\/www\.contestcalendar\.com\//i;
 const CONTEST_MODE_TAGS = { cw: 'CW', ssb: 'SSB', dig: 'Digital', rtty: 'RTTY' };
 
+// DMR activity: BrandMeister's public "last heard" stream (socket.io over WebSocket — the feed its
+// own Hoseline web player uses). Opened only while a browser is showing the DMR tab. Do NOT fetch
+// BrandMeister's dashboard web pages (they refuse scripted access) and do NOT connect to Hoseline's
+// audio stream: "Listen" links open Hoseline itself in the browser.
+const DMR_NETWORK_NAME       = 'BrandMeister';
+const DMR_STREAM_URL         = 'wss://api.brandmeister.network/lh/socket.io/?EIO=4&transport=websocket';
+const DMR_TALKGROUP_URL      = 'https://api.brandmeister.network/v2/talkgroup';
+const DMR_LISTEN_URL         = 'https://hose.brandmeister.network/?tg=';   // + talkgroup number
+const DMR_INFO_URL           = 'https://wiki.brandmeister.network/index.php/TalkGroup/';   // + talkgroup number (opened by the user's browser only)
+const DMR_WINDOW_MS          = 15 * 60 * 1000;   // "busiest talkgroups" looks back this far
+const DMR_BROADCAST_MS       = 3000;             // browsers get one summary this often, never the raw stream
+const DMR_MIN_TALK_MS        = 2000;             // shorter key-ups (kerchunks) are neither shown nor counted
+const DMR_SESSION_TIMEOUT_MS = 4 * 60 * 1000;    // a transmission whose end was never reported is dropped
+const DMR_STALL_MS           = 60000;            // stream silent this long (it pings every 25 s) = dead
+const DMR_HANDSHAKE_MS       = 15000;
+const DMR_RECONNECT_MIN_MS   = 5000;
+const DMR_RECONNECT_MAX_MS   = 5 * 60 * 1000;
+const DMR_IDLE_STOP_MS       = 10 * 60 * 1000;   // nobody on the DMR tab this long: close the stream
+const DMR_TALKGROUP_POLL_MS  = 24 * HOUR_MS;
+const DMR_TOP_TALKGROUPS     = 100;
+const DMR_MAX_TALKING        = 200;
+const DMR_MAX_FAVORITES      = 100;
+const DMR_MAX_TALKGROUP_ID   = 16777215;         // DMR IDs are 24-bit
+const DMR_TEXT_MAX           = 80;
+
 // DX Spider sh/dx history appends " DD Mon" after the time; make that optional
 const RE_LIVE     = /^DX de ([\w\d/\-]+):\s+([\d.]+)\s+([\w\d/\-]+)\s+(.*?)\s+(\d{4}Z)(?:\s+(\d{1,2})\s+([A-Za-z]{3}))?\s*$/;
 const RE_HIST     = /^([\d.]+)\s+([\w\d/\-]+)\s+(\d{1,2}-[A-Za-z]{3}-\d{4})\s+(\d{4}Z)\s+(.*?)\s*<([\w\d/\-]+)>\s*$/;
@@ -2939,6 +2964,271 @@ function startContestPolling() {
   pollContests();
 }
 
+// --- DMR activity (BrandMeister last-heard stream) ---
+// The stream carries every transmission on the network (about 20 messages a second). The server
+// keeps only group voice calls: who is talking now, and finished transmissions from the last
+// DMR_WINDOW_MS. Browsers showing the DMR tab get a summary every DMR_BROADCAST_MS. The stream is
+// opened when the first browser shows the tab and closed DMR_IDLE_STOP_MS after the last one leaves.
+
+let dmrSocket          = null;
+let dmrTickTimer       = null;
+let dmrReconnectTimer  = null;
+let dmrStallTimer      = null;
+let dmrReconnectDelay  = DMR_RECONNECT_MIN_MS;
+let dmrLastWatchedAt   = 0;
+let dmrTalkgroupNames  = {};     // talkgroup number -> name, for talkgroups with no recent traffic
+let dmrTalkgroupNamesAt = 0;
+let dmrEnded           = [];     // finished transmissions inside the window, oldest first
+const dmrActive        = new Map();   // session id -> transmission in progress
+const dmrHealth = { name: DMR_NETWORK_NAME, status: 'IDLE', since: 0, error: null, read: 0, unreadable: 0 };
+
+const dmrText = v => String(v == null ? '' : v).trim().slice(0, DMR_TEXT_MAX);
+
+// One socket.io event frame ('42["mqtt",{"topic":"LH","payload":"{...}"}]') -> transmission record.
+// Returns null for anything that is not a group voice call (private calls are never kept).
+// Throws when the frame cannot be read.
+function parseDmrEvent(frame) {
+  const [eventName, body] = JSON.parse(frame.slice(2));
+  if (eventName !== 'mqtt' || !body || body.topic !== 'LH') return null;
+  const p = JSON.parse(body.payload);
+  const types = Array.isArray(p.CallTypes) ? p.CallTypes : [];
+  if (!types.includes('Group') || !types.includes('Voice')) return null;
+  const tg    = Number(p.DestinationID);
+  const start = Number(p.Start) * 1000;
+  const stop  = Number(p.Stop) * 1000;
+  if (!p.SessionID || !Number.isInteger(tg) || tg <= 0 || tg > DMR_MAX_TALKGROUP_ID || !(start > 0)) {
+    throw new Error('transmission without session, talkgroup or start time');
+  }
+  return {
+    session: String(p.SessionID),
+    tg,
+    tgName: dmrText(p.DestinationName),
+    call:   dmrText(p.SourceCall).toUpperCase(),
+    name:   dmrText(p.SourceName),
+    id:     Number(p.SourceID) || 0,
+    via:    dmrText(p.LinkTypeName),
+    start,
+    stop:   stop > 0 ? stop : 0,
+    ended:  p.Event === 'Session-Stop' || stop > 0,
+  };
+}
+
+function noteDmrTransmission(t) {
+  const now = Date.now();
+  if (!t.ended) {
+    const known = dmrActive.get(t.session);
+    dmrActive.set(t.session, { ...t, firstSeenAt: known ? known.firstSeenAt : now, seenAt: now });
+    return;
+  }
+  dmrActive.delete(t.session);
+  const stop = t.stop || now;
+  if (stop - t.start >= DMR_MIN_TALK_MS) dmrEnded.push({ ...t, stop, at: now });
+}
+
+// Everything the DMR tab shows, computed once per tick and shared by all browsers.
+function dmrSummary() {
+  const now = Date.now();
+  const cutoff = now - DMR_WINDOW_MS;
+  let expired = 0;
+  while (expired < dmrEnded.length && dmrEnded[expired].at < cutoff) expired++;
+  if (expired) dmrEnded.splice(0, expired);
+  for (const [id, t] of dmrActive) if (now - t.seenAt > DMR_SESSION_TIMEOUT_MS) dmrActive.delete(id);
+
+  const groups = new Map();
+  const groupFor = t => {
+    let g = groups.get(t.tg);
+    if (!g) {
+      g = { tg: t.tg, name: '', count: 0, talkMs: 0, stations: new Set(), lastCall: '', lastName: '', lastAt: 0, active: false };
+      groups.set(t.tg, g);
+    }
+    if (t.tgName) g.name = t.tgName;
+    g.stations.add(t.call || t.id);
+    return g;
+  };
+  for (const t of dmrEnded) {
+    const g = groupFor(t);
+    g.count++;
+    g.talkMs += Math.min(t.stop - t.start, DMR_WINDOW_MS);   // a call already long under way when the stream opened
+    if (t.at >= g.lastAt) { g.lastAt = t.at; g.lastCall = t.call || `ID ${t.id}`; g.lastName = t.name; }
+  }
+  const talking = [];
+  for (const t of dmrActive.values()) {
+    // The stream's clock and this PC's clock can differ: trust whichever says the call is longer
+    const elapsed = Math.max(now - t.start, now - t.firstSeenAt);
+    if (elapsed < DMR_MIN_TALK_MS) continue;
+    const g = groupFor(t);
+    g.active = true; g.lastAt = now; g.lastCall = t.call || `ID ${t.id}`; g.lastName = t.name;
+    talking.push({ call: t.call, id: t.id, name: t.name, tg: t.tg, tgName: g.name, via: t.via, seconds: Math.round(elapsed / 1000) });
+  }
+  for (const row of talking) row.tgName = groups.get(row.tg).name || dmrTalkgroupNames[row.tg] || '';
+  talking.sort((a, b) => b.seconds - a.seconds || a.tg - b.tg);
+
+  const rows = new Map();
+  for (const g of groups.values()) {
+    rows.set(g.tg, {
+      tg: g.tg, name: g.name || dmrTalkgroupNames[g.tg] || '', count: g.count,
+      talkSeconds: Math.round(g.talkMs / 1000), stations: g.stations.size,
+      lastCall: g.lastCall, lastName: g.lastName, lastAgoSeconds: Math.round((now - g.lastAt) / 1000), active: g.active,
+    });
+  }
+  // Only registered talkgroups (the ones the network publishes a name for) are listed. Unnamed
+  // numbers are a repeater's or one operator's own channel; a browser still gets one it has starred.
+  const ranked = [...rows.values()].filter(r => r.name)
+    .sort((a, b) => b.talkSeconds - a.talkSeconds || b.count - a.count || a.tg - b.tg);
+  return { talking, rows, ranked, transmissions: ranked.reduce((n, r) => n + r.count, 0) };
+}
+
+function dmrPayload(summary, favorites) {
+  const top = summary.ranked.slice(0, DMR_TOP_TALKGROUPS);
+  const talking = summary.talking.filter(t => t.tgName || favorites.includes(t.tg));
+  const sent = new Set(top.map(r => r.tg));
+  const quiet = tg => ({ tg, name: dmrTalkgroupNames[tg] || '', count: 0, talkSeconds: 0, stations: 0, lastCall: '', lastName: '', lastAgoSeconds: null, active: false });
+  // A favorite is always sent, busy or not, so "My Talkgroups" never loses a row
+  const extra = favorites.filter(tg => !sent.has(tg)).map(tg => summary.rows.get(tg) || quiet(tg));
+  return {
+    talking: talking.slice(0, DMR_MAX_TALKING),
+    talkingTotal: talking.length,
+    talkgroups: [...top, ...extra],
+    activeTalkgroups: summary.ranked.length,
+    transmissions: summary.transmissions,
+    health: { ...dmrHealth },
+    network: DMR_NETWORK_NAME,
+    listenUrl: DMR_LISTEN_URL,
+    infoUrl: DMR_INFO_URL,
+    windowMinutes: DMR_WINDOW_MS / 60000,
+  };
+}
+
+function dmrWatchers() {
+  return wss ? [...wss.clients].filter(c => c.dmrWatching && c.readyState === WebSocket.OPEN) : [];
+}
+
+function sendDmrTo(clients) {
+  if (!clients.length) return;
+  const summary = dmrSummary();
+  for (const client of clients) {
+    // A browser can drop between the readyState check and the send; its close event cleans up
+    try { client.send(JSON.stringify({ type: 'dmr_refresh', data: dmrPayload(summary, client.dmrFavorites || []) })); }
+    catch (e) { console.error('[ws] send failed:', e.message); }
+  }
+}
+
+function dmrTick() {
+  const watchers = dmrWatchers();
+  if (watchers.length) dmrLastWatchedAt = Date.now();
+  else if (Date.now() - dmrLastWatchedAt > DMR_IDLE_STOP_MS) { stopDmrStream(); return; }
+  sendDmrTo(watchers);
+}
+
+async function refreshDmrTalkgroupNames() {
+  if (Date.now() - dmrTalkgroupNamesAt < DMR_TALKGROUP_POLL_MS) return;
+  dmrTalkgroupNamesAt = Date.now();
+  try {
+    const list = JSON.parse(await httpGet(DMR_TALKGROUP_URL));
+    if (!list || typeof list !== 'object' || Array.isArray(list) || !Object.keys(list).length) throw new Error('talkgroup list is not in the expected form');
+    const names = {};
+    for (const [tg, name] of Object.entries(list)) if (/^\d+$/.test(tg)) names[tg] = dmrText(name);
+    dmrTalkgroupNames = names;
+    httpLog('DMR', `${DMR_NETWORK_NAME} talkgroup names loaded: ${Object.keys(names).length}`);
+  } catch (e) {
+    // Not fatal: busy talkgroups carry their own name in the stream; only quiet favorites lose theirs
+    dmrTalkgroupNamesAt = 0;
+    console.error(`[dmr] talkgroup names not loaded: ${e.message}`);
+    httpLog('DMR', `${DMR_NETWORK_NAME} talkgroup names not loaded: ${e.message || e.code}`);
+  }
+}
+
+function dmrStreamDown(sock, why) {
+  if (sock !== dmrSocket) return;            // an older connection reporting late
+  dmrSocket = null;
+  clearTimeout(dmrStallTimer);
+  sock.terminate();
+  dmrActive.clear();                         // their ends can no longer be seen
+  Object.assign(dmrHealth, { status: 'DOWN', error: why });
+  console.error(`[dmr] stream lost: ${why}; retrying in ${Math.round(dmrReconnectDelay / 1000)} s`);
+  httpLog('DMR', `${DMR_NETWORK_NAME} activity stream not connected: ${why}. Retrying in ${Math.round(dmrReconnectDelay / 1000)} s`);
+  clearTimeout(dmrReconnectTimer);
+  dmrReconnectTimer = setTimeout(openDmrStream, dmrReconnectDelay);
+  dmrReconnectDelay = Math.min(dmrReconnectDelay * 2, DMR_RECONNECT_MAX_MS);
+  sendDmrTo(dmrWatchers());
+}
+
+// The only outbound WebSocket in the server.
+function openDmrStream() {
+  clearTimeout(dmrReconnectTimer);
+  if (!dmrTickTimer) return;                 // stopped while a retry was pending
+  if (dmrHealth.status !== 'DOWN') Object.assign(dmrHealth, { status: 'CONNECTING', error: null });
+  const sock = new WebSocket(DMR_STREAM_URL, { handshakeTimeout: DMR_HANDSHAKE_MS, maxPayload: HTTP_MAX_BYTES });
+  dmrSocket = sock;
+  const armStall = () => {
+    clearTimeout(dmrStallTimer);
+    dmrStallTimer = setTimeout(() => dmrStreamDown(sock, `no data for ${DMR_STALL_MS / 1000} s`), DMR_STALL_MS);
+  };
+  armStall();
+  sock.on('message', (data) => {
+    if (sock !== dmrSocket) return;
+    armStall();
+    const frame = data.toString();
+    if (frame[0] === '0') { sock.send('40'); return; }                 // transport open -> join the default namespace
+    if (frame === '2')    { sock.send('3');  return; }                 // ping -> pong
+    if (frame.startsWith('40')) {                                      // joined: ask for the full feed
+      sock.send('42["join","everything"]');
+      sock.send('42["sendCurrentSessions"]');
+      dmrReconnectDelay = DMR_RECONNECT_MIN_MS;
+      Object.assign(dmrHealth, { status: 'OK', since: Date.now(), error: null, read: 0, unreadable: 0 });
+      httpLog('DMR', `${DMR_NETWORK_NAME} activity stream connected`);
+      return;
+    }
+    if (frame.startsWith('44')) { dmrStreamDown(sock, 'the network refused the connection'); return; }
+    if (!frame.startsWith('42')) return;                               // other protocol frames carry no data
+    try {
+      const t = parseDmrEvent(frame);
+      dmrHealth.read++;
+      if (t) noteDmrTransmission(t);
+    } catch (e) {
+      // One bad message must not stop the stream; the count is shown on the tab's source line
+      dmrHealth.unreadable++;
+      if (dmrHealth.unreadable === 1) console.error('[dmr] unreadable stream message:', e.message);
+    }
+  });
+  sock.on('error', (e) => dmrStreamDown(sock, e.message || e.code || 'connection error'));
+  sock.on('close', () => dmrStreamDown(sock, 'the network closed the connection'));
+}
+
+function startDmrStream() {
+  if (dmrTickTimer) return;
+  dmrLastWatchedAt = Date.now();
+  dmrReconnectDelay = DMR_RECONNECT_MIN_MS;
+  dmrHealth.status = 'IDLE';
+  dmrTickTimer = setInterval(dmrTick, DMR_BROADCAST_MS);
+  openDmrStream();
+  refreshDmrTalkgroupNames();   // never rejects
+}
+
+function stopDmrStream() {
+  clearInterval(dmrTickTimer);  dmrTickTimer = null;
+  clearTimeout(dmrReconnectTimer);
+  clearTimeout(dmrStallTimer);
+  const sock = dmrSocket;
+  dmrSocket = null;             // first, so the close event below is ignored
+  if (sock) sock.terminate();
+  dmrActive.clear();
+  Object.assign(dmrHealth, { status: 'IDLE', since: 0, error: null });
+  httpLog('DMR', `${DMR_NETWORK_NAME} activity stream closed (DMR tab not in use)`);
+}
+
+// A browser says whether it is showing the DMR tab, and which talkgroups are its favorites.
+function setDmrWatch(client, data) {
+  client.dmrWatching = data.on === true;
+  const favorites = Array.isArray(data.favorites) ? data.favorites : [];
+  client.dmrFavorites = [...new Set(favorites.map(Number))]
+    .filter(tg => Number.isInteger(tg) && tg > 0 && tg <= DMR_MAX_TALKGROUP_ID)
+    .slice(0, DMR_MAX_FAVORITES);
+  if (!client.dmrWatching) return;
+  startDmrStream();
+  sendDmrTo([client]);
+}
+
 // Last resort for any request that fails outside a route's own handling (for example a body
 // that is not valid JSON). Answers in the same JSON shape as every other error and keeps
 // stack traces and file paths on the server.
@@ -2996,6 +3286,13 @@ wss.on('connection', (ws) => {
   if (netsCombined.length || netsFavorites.length)   send('nets_refresh', netsPayload());
   if (newsHealth.size)                               send('news_refresh', newsPayload());
   if (contestHealth.status !== 'LOADING')            send('contests_refresh', contestsPayload());
+
+  ws.on('message', (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw.toString()); }
+    catch (e) { console.error('[ws] ignored a browser message that was not valid JSON:', e.message); return; }
+    if (msg && msg.type === 'dmr_watch') setDmrWatch(ws, msg.data || {});
+  });
 
   ws.on('close', () => {
     if (everHadClient && wss.clients.size === 0) scheduleShutdown();

@@ -571,6 +571,28 @@
   .contest-source .contest-src-bad { color: #ff7a6a; font-weight: 600; }
   #contestFilterText { width: 180px; }
 
+  /* DMR tab (status badge, links and source line reuse the Contests tab's classes) */
+  #dmrWrapper { flex: 1; overflow-y: auto; display: none; flex-direction: column; }
+  .dmr-table { table-layout: fixed; }
+  .dmr-now th:nth-child(1) { width: 110px; }
+  .dmr-now th:nth-child(2) { width: 120px; }
+  .dmr-now th:nth-child(3) { width: 170px; }
+  .dmr-now th:nth-child(4) { width: 100px; }
+  .dmr-now th:nth-child(6) { width: 110px; }
+  .dmr-now th:nth-child(7), .dmr-tg th:nth-child(9) { width: 140px; }
+  .dmr-tg th:nth-child(1) { width: 36px; }
+  .dmr-tg th:nth-child(2) { width: 100px; }
+  .dmr-tg th:nth-child(4) { width: 120px; }
+  .dmr-tg th:nth-child(5) { width: 120px; }
+  .dmr-tg th:nth-child(6), .dmr-tg th:nth-child(7), .dmr-tg th:nth-child(8) { width: 110px; }
+  .dmr-table td.dmr-tgnum { color: #E6E6E6; font-weight: 600; }
+  .dmr-table td.dmr-muted { color: #BFC7D5; }
+  .dmr-star { cursor: pointer; color: #55617a; font-size: 14px; user-select: none; }
+  .dmr-star:hover { color: #e0b050; }
+  .dmr-star.on { color: #e0b050; }
+  #dmrFilterText { width: 170px; }
+  #dmrAddTg { width: 120px; }
+
   /* Active Nets tab */
   #netsWrapper { flex: 1; overflow-y: auto; display: none; flex-direction: column; }
   .nets-section { flex-shrink: 0; }
@@ -1157,6 +1179,80 @@
     </div>
   </div>
   <div class="contest-source" id="contestSource"></div>
+</div>
+
+<!-- DMR filters -->
+<div id="dmrFilters" class="filter-bar" style="display:none">
+  <label title="Show only the talkgroups you have starred"><input type="checkbox" id="dmrFavOnly"> My talkgroups only</label>
+  <label>Search</label>
+  <input type="text" id="dmrFilterText" placeholder="callsign, talkgroup…">
+  <button id="dmrBtnClear">Clear</button>
+  <span class="filter-sep">|</span>
+  <label for="dmrAddTg">Add talkgroup</label>
+  <input type="text" id="dmrAddTg" placeholder="number, e.g. 3100" inputmode="numeric" maxlength="8">
+  <button id="dmrBtnAddTg" title="Adds this talkgroup number to My Talkgroups, even when it is quiet">Add to My Talkgroups</button>
+  <span id="dmrCount" class="spot-count"></span>
+</div>
+
+<!-- DMR tab panel -->
+<div id="dmrWrapper" style="display:none">
+  <div id="dmrEmpty" class="news-empty">Connecting to the DMR activity stream…</div>
+  <div class="nets-section" id="dmrFavSection" style="display:none">
+    <div class="nets-section-hdr" data-section="dmrFavBody">
+      <span class="nets-section-title">&#9733; My Talkgroups</span>
+      <span class="nets-count" id="dmrFavCount">0</span>
+      <span class="nets-toggle">&#9660;</span>
+    </div>
+    <div class="nets-section-body" id="dmrFavBody">
+      <table class="dmr-table dmr-tg">
+        <thead><tr>
+          <th title="Star a talkgroup to keep it in My Talkgroups">&#9733;</th><th>Talkgroup</th><th>Name</th><th>Last Heard</th><th>When</th>
+          <th title="Transmissions of 2 seconds or longer in the last 15 minutes">Transmissions</th>
+          <th title="Different stations heard in the last 15 minutes">Stations</th>
+          <th title="Total time on the air in the last 15 minutes">Talk Time</th>
+          <th title="Opens the talkgroup in BrandMeister Hoseline, the network's own web player">Listen (Hoseline)</th>
+        </tr></thead>
+        <tbody id="dmrFavRows"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="nets-section" id="dmrNowSection" style="display:none">
+    <div class="nets-section-hdr" data-section="dmrNowBody">
+      <span class="nets-section-title">&#9679; Talking Now</span>
+      <span class="nets-count" id="dmrNowCount">0</span>
+      <span class="nets-toggle">&#9660;</span>
+    </div>
+    <div class="nets-section-body" id="dmrNowBody">
+      <table class="dmr-table dmr-now">
+        <thead><tr>
+          <th>On Air For</th><th>Callsign</th><th>Name</th><th>Talkgroup</th><th>Talkgroup Name</th>
+          <th title="How the station reached the network">Via</th>
+          <th title="Opens the talkgroup in BrandMeister Hoseline, the network's own web player">Listen (Hoseline)</th>
+        </tr></thead>
+        <tbody id="dmrNowRows"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="nets-section" id="dmrBusySection" style="display:none">
+    <div class="nets-section-hdr" data-section="dmrBusyBody">
+      <span class="nets-section-title">&#9632; Busiest Talkgroups &mdash; Last 15 Minutes</span>
+      <span class="nets-count" id="dmrBusyCount">0</span>
+      <span class="nets-toggle">&#9660;</span>
+    </div>
+    <div class="nets-section-body" id="dmrBusyBody">
+      <table class="dmr-table dmr-tg">
+        <thead><tr>
+          <th title="Star a talkgroup to keep it in My Talkgroups">&#9733;</th><th>Talkgroup</th><th>Name</th><th>Last Heard</th><th>When</th>
+          <th title="Transmissions of 2 seconds or longer in the last 15 minutes">Transmissions</th>
+          <th title="Different stations heard in the last 15 minutes">Stations</th>
+          <th title="Total time on the air in the last 15 minutes">Talk Time</th>
+          <th title="Opens the talkgroup in BrandMeister Hoseline, the network's own web player">Listen (Hoseline)</th>
+        </tr></thead>
+        <tbody id="dmrBusyRows"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="contest-source" id="dmrSource"></div>
 </div>
 
 <!-- 13 Colonies filters -->
@@ -2057,6 +2153,7 @@
     nets:     'Active Nets',
     news:     'News',
     contests: 'Contests',
+    dmr:      'DMR',
     colonies: '13 Colonies',
     fd:       'Field Day',
     search:   'Search',
@@ -2146,6 +2243,8 @@
     show('newsWrapper',      tab === 'news'     ? 'flex'  : 'none');
     show('contestsFilters',  tab === 'contests' ? 'flex'  : 'none');
     show('contestsWrapper',  tab === 'contests' ? 'flex'  : 'none');
+    show('dmrFilters',       tab === 'dmr'      ? 'flex'  : 'none');
+    show('dmrWrapper',       tab === 'dmr'      ? 'flex'  : 'none');
     show('coloniesFilters',  tab === 'colonies' ? 'flex'  : 'none');
     show('coloniesWrapper',  tab === 'colonies' ? 'flex'  : 'none');
     show('fdFilters',        tab === 'fd'       ? 'flex'  : 'none');
@@ -2159,6 +2258,8 @@
     if (tab === 'nets')     renderNetsTab();
     if (tab === 'news')     renderNewsTab();
     if (tab === 'contests') renderContestsTab();
+    if (tab === 'dmr')      renderDmrTab();
+    sendDmrWatch();   // the server reads the DMR stream only while this tab is on screen
     if (tab === 'colonies') { renderColoniesMatrix(); renderColoniesSpotTable(); }
     if (tab === 'fd')       renderFdPanel();
     if (tab === 'search')   renderSearchResults();
@@ -2512,12 +2613,14 @@
       else if (msg.type === 'nets_refresh')        { netsData = msg.data; if (currentTab === 'nets') renderNetsTab(); updateNetsLastRefresh(); }
       else if (msg.type === 'news_refresh')        { newsData = msg.data; if (currentTab === 'news') renderNewsTab(); }
       else if (msg.type === 'contests_refresh')    { contestData = msg.data; if (currentTab === 'contests') renderContestsTab(); }
+      else if (msg.type === 'dmr_refresh')         { dmrData = msg.data; if (currentTab === 'dmr') renderDmrTab(); }
       else if (msg.type === 'rbn_spot')     { addRbnSpot(msg.data); }
       else if (msg.type === 'skimmer_list') { mergeSkimmerList(msg.data); }
       else if (msg.type === 'status')       { updateStatus(msg.data.status, msg.data); }
       else if (msg.type === 'console')      { appendConsoleLine(msg.data.line, msg.data.parsed, msg.data.source, msg.data.http); }
       else if (msg.type === 'error')        { appendConsoleLine('ERROR: ' + msg.data.message, false, '', false); }
     };
+    ws.onopen = sendDmrWatch;
     ws.onclose = () => {
       seLoadingSources.clear();
       // The server is gone, so nothing on screen is live any more: say so until it answers again
@@ -4742,6 +4845,195 @@
   // Countdowns and On Now / Ended grouping follow the clock while the tab stays open
   setInterval(() => { if (currentTab === 'contests') renderContestsTab(); }, 60000);
 
+  // --- DMR tab ---
+  // Live BrandMeister activity. The server reads the network's stream only while a browser shows
+  // this tab (sendDmrWatch) and sends a summary every few seconds: who is talking now, and the
+  // busiest talkgroups of the last 15 minutes. "Listen" opens the talkgroup in BrandMeister's own
+  // web player (Hoseline) in a new browser tab. Starred talkgroups are kept in this browser.
+
+  const KEY_DMR_FAVS = 'dxspots_dmr_favs';
+  const DMR_MAX_TG   = 16777215;      // DMR IDs are 24-bit
+  const DMR_MAX_FAVS = 100;           // same limit as the server
+  let dmrData = { talking: [], talkgroups: [], health: { status: 'IDLE' }, network: 'BrandMeister', listenUrl: '', windowMinutes: 15 };
+  let dmrFavorites = [];
+  let dmrMouseDown = false;           // a redraw between press and release would swallow the click
+  let dmrRenderPending = false;
+
+  function loadDmrFavorites() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(KEY_DMR_FAVS) || '[]');
+      dmrFavorites = Array.isArray(saved) ? saved.filter(tg => Number.isInteger(tg) && tg > 0 && tg <= DMR_MAX_TG).slice(0, DMR_MAX_FAVS) : [];
+    } catch (e) {
+      console.warn('Saved DMR talkgroups could not be read; starting with none:', e.message);
+      dmrFavorites = [];
+    }
+  }
+
+  // Tells the server whether this browser is showing the DMR tab and which talkgroups are starred.
+  // Called on tab switches, on favorite changes, and when the connection to the server (re)opens.
+  function sendDmrWatch() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: 'dmr_watch', data: { on: currentTab === 'dmr', favorites: dmrFavorites } }));
+  }
+
+  function setDmrFavorite(tg, on) {
+    const without = dmrFavorites.filter(x => x !== tg);
+    if (on && without.length >= DMR_MAX_FAVS) { alert(`My Talkgroups holds at most ${DMR_MAX_FAVS} talkgroups.`); return; }
+    dmrFavorites = on ? [...without, tg] : without;
+    try { localStorage.setItem(KEY_DMR_FAVS, JSON.stringify(dmrFavorites)); }
+    catch (e) { alert(`The talkgroup list could not be saved in this browser: ${e.message}`); }
+    sendDmrWatch();
+    renderDmrTab();
+  }
+
+  function dmrSpanText(seconds) {
+    const s = Math.max(0, Math.round(seconds));
+    return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+  }
+
+  // Talkgroup name, linked to the talkgroup's page on the network's wiki (purpose, rules, nets)
+  function dmrNameHtml(tg, name) {
+    if (!name) return '<span class="dmr-muted">(not a registered talkgroup)</span>';
+    const url = safeUrl(`${dmrData.infoUrl || ''}${tg}`);
+    return url
+      ? `<a class="contest-rules" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(name)} — opens the ${esc(dmrData.network)} wiki page for talkgroup ${esc(tg)} (new browser tab). Not every talkgroup has a page written.">${esc(name)}</a>`
+      : esc(name);
+  }
+
+  function dmrListenHtml(tg) {
+    const url = safeUrl(`${dmrData.listenUrl || ''}${tg}`);
+    return url
+      ? `<a class="contest-rules" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="Opens talkgroup ${esc(tg)} in ${esc(dmrData.network)} Hoseline (new browser tab)">Listen &#8599;</a>`
+      : '';
+  }
+
+  // Callsign cell: clickable for QRZ / dupe check when it is a real callsign ("ID 1234567" is not)
+  function dmrCallCell(call, fallback) {
+    const qc = (qrzEnabled || dupeEnabled) ? ' qrz-link' : '';
+    return call && !call.startsWith('ID ')
+      ? `<td class="call${qc}" data-qrz="${esc(call)}">${esc(call)}</td>`
+      : `<td class="dmr-muted">${esc(call || fallback)}</td>`;
+  }
+
+  function dmrTalkgroupRowHtml(g) {
+    const fav = dmrFavorites.includes(g.tg);
+    const when = g.active ? '<span class="contest-status contest-status-on">ON AIR</span>'
+               : g.lastAgoSeconds == null ? 'quiet'
+               : `${esc(dmrSpanText(g.lastAgoSeconds))} ago`;
+    return `<tr>
+      <td><span class="dmr-star${fav ? ' on' : ''}" data-dmr-star="${esc(g.tg)}" title="${fav ? 'Remove from' : 'Add to'} My Talkgroups">${fav ? '&#9733;' : '&#9734;'}</span></td>
+      <td class="dmr-tgnum">${esc(g.tg)}</td>
+      <td>${dmrNameHtml(g.tg, g.name)}</td>
+      ${dmrCallCell(g.lastCall, '—')}
+      <td class="dmr-muted">${when}</td>
+      <td class="dmr-muted">${esc(g.count)}</td>
+      <td class="dmr-muted">${esc(g.stations)}</td>
+      <td class="dmr-muted">${esc(dmrSpanText(g.talkSeconds))}</td>
+      <td>${dmrListenHtml(g.tg)}</td>
+    </tr>`;
+  }
+
+  function dmrTalkingRowHtml(t) {
+    return `<tr>
+      <td class="dmr-muted">${esc(dmrSpanText(t.seconds))}</td>
+      ${dmrCallCell(t.call, `ID ${t.id}`)}
+      <td title="${esc(t.name)}">${esc(t.name)}</td>
+      <td class="dmr-tgnum">${esc(t.tg)}</td>
+      <td>${dmrNameHtml(t.tg, t.tgName)}</td>
+      <td class="dmr-muted">${esc(t.via) || '—'}</td>
+      <td>${dmrListenHtml(t.tg)}</td>
+    </tr>`;
+  }
+
+  function renderDmrSource() {
+    const h = dmrData.health || {};
+    const net = esc(dmrData.network || 'DMR network');
+    let state;
+    if (h.status === 'OK') {
+      const minutes = Math.floor((Date.now() - h.since) / 60000);
+      const partial = minutes < dmrData.windowMinutes
+        ? ` Counting began ${minutes < 1 ? 'less than a minute' : `${minutes} min`} ago, when this tab was opened; totals fill in over ${esc(dmrData.windowMinutes)} minutes.`
+        : '';
+      const bad = h.unreadable ? ` <span class="contest-src-bad">${esc(h.unreadable)} messages could not be read.</span>` : '';
+      state = `live: ${esc(dmrData.activeTalkgroups || 0)} talkgroups and ${esc(dmrData.transmissions || 0)} transmissions in the last ${esc(dmrData.windowMinutes)} minutes.${partial}${bad}`;
+    } else if (h.status === 'DOWN') {
+      state = `<span class="contest-src-bad">NOT CONNECTED — ${esc(h.error || 'unknown error')}. Retrying automatically; the lists below are not live.</span>`;
+    } else {
+      state = 'connecting…';
+    }
+    document.getElementById('dmrSource').innerHTML =
+      `Source: ${net} last-heard stream — ${state} Registered (named) talkgroups only, group voice calls only; key-ups under 2 seconds are ignored. Talkgroup names open the ${net} wiki; Listen links open ${net} Hoseline.`;
+  }
+
+  function renderDmrTab() {
+    if (dmrMouseDown) { dmrRenderPending = true; return; }
+    dmrRenderPending = false;
+    renderDmrSource();
+    const favOnly = document.getElementById('dmrFavOnly').checked;
+    const fText = document.getElementById('dmrFilterText').value.trim().toLowerCase();
+    const matches = (...fields) => !fText || fields.some(f => String(f || '').toLowerCase().includes(fText));
+    const isFav = tg => dmrFavorites.includes(tg);
+
+    const groups = (dmrData.talkgroups || []).filter(g => matches(g.tg, g.name, g.lastCall, g.lastName));
+    const favs = groups.filter(g => isFav(g.tg)).sort((a, b) => (b.active - a.active) || (b.talkSeconds - a.talkSeconds) || (a.tg - b.tg));
+    const busy = favOnly ? [] : groups.filter(g => g.count > 0 || g.active);
+    const talking = (dmrData.talking || []).filter(t => (!favOnly || isFav(t.tg)) && matches(t.call, t.name, t.tg, t.tgName));
+
+    const fill = (id, rows, html, countText) => {
+      document.getElementById(`dmr${id}Rows`).innerHTML = rows.map(html).join('');
+      document.getElementById(`dmr${id}Count`).textContent = countText;
+      document.getElementById(`dmr${id}Section`).style.display = rows.length ? '' : 'none';
+    };
+    fill('Fav',  favs,    dmrTalkgroupRowHtml, favs.length);
+    const more = (dmrData.talkingTotal || 0) > (dmrData.talking || []).length ? ` of ${dmrData.talkingTotal} on the network` : '';
+    fill('Now',  talking, dmrTalkingRowHtml,   `${talking.length}${more}`);
+    fill('Busy', busy,    dmrTalkgroupRowHtml, busy.length);
+
+    const status = (dmrData.health || {}).status;
+    const empty = document.getElementById('dmrEmpty');
+    const nothing = !favs.length && !talking.length && !busy.length;
+    empty.style.display = nothing ? '' : 'none';
+    empty.textContent = status === 'DOWN' ? 'The DMR activity stream is not connected — see the source line below for the reason.'
+      : status !== 'OK' ? 'Connecting to the DMR activity stream…'
+      : (fText || favOnly) ? 'Nothing matches the filters right now.'
+      : 'Connected — activity appears here within a few seconds.';
+    document.getElementById('dmrCount').textContent = status === 'OK' ? `${talking.length} talking now` : '';
+  }
+
+  document.getElementById('dmrFavOnly').addEventListener('change', renderDmrTab);
+  document.getElementById('dmrFilterText').addEventListener('input', renderDmrTab);
+  document.getElementById('dmrBtnClear').addEventListener('click', () => {
+    document.getElementById('dmrFavOnly').checked = false;
+    document.getElementById('dmrFilterText').value = '';
+    renderDmrTab();
+  });
+  function addDmrTalkgroupFromInput() {
+    const box = document.getElementById('dmrAddTg');
+    const text = box.value.trim();
+    const tg = Number(text);
+    if (!/^[0-9]+$/.test(text) || tg < 1 || tg > DMR_MAX_TG) { alert('Enter a talkgroup number, for example 91 or 3100.'); return; }
+    box.value = '';
+    setDmrFavorite(tg, true);
+  }
+  document.getElementById('dmrBtnAddTg').addEventListener('click', addDmrTalkgroupFromInput);
+  document.getElementById('dmrAddTg').addEventListener('keydown', e => { if (e.key === 'Enter') addDmrTalkgroupFromInput(); });
+  document.getElementById('dmrWrapper').addEventListener('click', e => {
+    if (toggleSectionFromHeaderClick(e)) return;
+    const star = e.target.closest('[data-dmr-star]');
+    if (star) { const tg = Number(star.dataset.dmrStar); setDmrFavorite(tg, !dmrFavorites.includes(tg)); }
+  });
+  // The lists redraw every few seconds; hold a redraw while the mouse button is down so a click
+  // on Listen, a star or a callsign always lands on the row that was pressed.
+  document.getElementById('dmrWrapper').addEventListener('mousedown', () => { dmrMouseDown = true; });
+  document.addEventListener('mouseup', () => {
+    if (!dmrMouseDown) return;
+    dmrMouseDown = false;
+    // After the click event that follows this mouseup has been delivered
+    if (dmrRenderPending) setTimeout(() => { if (currentTab === 'dmr') renderDmrTab(); }, 0);
+  });
+  loadDmrFavorites();
+  window.addEventListener('blur', () => { dmrMouseDown = false; });   // button released outside the window
+
   // Section header collapse/expand (Active Nets and Special Events). Returns true when handled.
   function toggleSectionFromHeaderClick(e) {
     const hdr = e.target.closest('.nets-section-hdr');
@@ -5194,7 +5486,7 @@
       }
     });
   }
-  ['spotsBody','potaBody','rbnBody','coloniesBody','fdBody','seBody','seHeardBody','searchBody'].forEach(addTableQrzListener);
+  ['spotsBody','potaBody','rbnBody','coloniesBody','fdBody','seBody','seHeardBody','searchBody','dmrFavRows','dmrNowRows','dmrBusyRows'].forEach(addTableQrzListener);
 
   // Ad hoc QRZ lookup inputs
   [

@@ -26,6 +26,7 @@ Current goals:
 * Show active amateur radio nets from NetLogger (live) and NetFinder (scheduled), with manual favorites.
 * Show ranked ham radio news (Top News) from RSS feeds, with headlines linking to the publisher.
 * Show this week's contests (on now / coming up) with a rules link for each.
+* Show live DMR activity on the BrandMeister network (talking now, busiest talkgroups) with a Listen link for each talkgroup.
 
 ---
 
@@ -80,7 +81,8 @@ Local Backend (Node.js / Express)
       ├── PowerShell / ADODB → HRD Logbook (.mdb)
       ├── HTTP Polling       → HamQSL Solar XML (propagation data)
       ├── HTTP Polling       → News RSS feeds (AmateurRadio.com, The SWLing Post)
-      └── HTTP Polling       → WA7BNM Contest Calendar (ICS calendar file)
+      ├── HTTP Polling       → WA7BNM Contest Calendar (ICS calendar file)
+      └── WebSocket stream   → BrandMeister last-heard feed (DMR tab, only while that tab is on screen)
 ```
 
 The backend is responsible for: opening telnet connections, polling HTTP/API sources, parsing each source format separately, normalizing and deduplicating spots, logging into telnet clusters, sending structured objects to the browser, performing optional QRZ XML lookups, querying HRD Logbook for dupe checks, and fetching solar propagation data (HamQSL XML, every 15 minutes).
@@ -98,7 +100,7 @@ Established by the boilerplate audit. Keep new code inside these lines.
 **Network exposure.** The server listens on `127.0.0.1` only. `SPOTON_HOST=0.0.0.0` opens it to the LAN (there is no login, so only do that on a trusted network); `SPOTON_PORT` changes the port (default 3000, the launcher reads the same variable).
 
 **One way to do each thing (server.js).**
-* `httpGet` is the only outbound HTTP function: 15 s timeout, 5 redirects, 10 MB cap, http/https only.
+* `httpGet` is the only outbound HTTP function: 15 s timeout, 5 redirects, 10 MB cap, http/https only. `openDmrStream` is the only outbound WebSocket.
 * `writeFileAtomic` is the only way config files are written (temp file + rename). Save functions throw on failure and change in-memory settings only after the file is on disk; routes answer 500 with the reason — never `ok` for a save that did not happen.
 * `makeBoundedCache` for every lookup cache (QRZ, POTA park): 500 entries, 12 h.
 * `sanitizeSource` validates every source the browser sends (name, type, host/port or http(s) URL, poll interval clamped to 30 s – 24 h) and passes on only the fields the server uses. `startSource` starts any type; `stopSource` releases any type's timers/socket.
@@ -123,7 +125,7 @@ Clock bar: UTC clock | Local clock | Search All [input ✕] [Search]
 
 Clock bar: UTC clock | Local clock | Solar SSN {n} | SFI {n} | A {n} | Kp {n} | X-Ray {class} | Search All [input ✕] [Search]
 
-Tabs: Live Spots | POTA | RBN | Special Events | Active Nets | News | Contests | 13 Colonies | Field Day | Search | Console
+Tabs: Live Spots | POTA | RBN | Special Events | Active Nets | News | Contests | DMR | 13 Colonies | Field Day | Search | Console
 
 Tab order is user-configurable and persisted in localStorage. See **Tab Order** section.
 
@@ -672,6 +674,7 @@ Each tab has a stable internal ID (`TAB_DEFS` in index.html) distinct from its v
 | nets | Active Nets |
 | news | News |
 | contests | Contests |
+| dmr | DMR |
 | colonies | 13 Colonies |
 | fd | Field Day |
 | search | Search |
@@ -686,7 +689,7 @@ On startup:
 
 Tab bar is rebuilt dynamically by `renderTabBar()` — do not add static event listeners to individual tab buttons. The tab bar uses a single delegated click listener on `#tabBar` for switching; drag handlers are attached directly inside `renderTabBar()`. Tab buttons use `cursor: default` — the draggable attribute would otherwise produce an open-hand cursor, so `cursor: default` is set explicitly on `.tab-btn` and overrides it. Only `.tab-btn.dragging` uses `cursor: grabbing`.
 
-Default order: spots → pota → rbn → se → nets → news → contests → colonies → fd → search → console.
+Default order: spots → pota → rbn → se → nets → news → contests → dmr → colonies → fd → search → console.
 
 ## Drag-and-Drop Reordering
 
@@ -850,6 +853,35 @@ Tab ID: `contests`. Label: `Contests`. Participates in custom tab ordering. Not 
 
 - WS message `contests_refresh` `{ contests, health, siteName, siteUrl }`
 - No manual refresh endpoint (the site asks not to be loaded unnecessarily).
+
+## DMR Tab
+
+Tab ID: `dmr`. Label: `DMR`. Participates in custom tab ordering. Not tied to Connect.
+
+**Source: BrandMeister "last heard" stream** — socket.io over WebSocket, `DMR_STREAM_URL` (`wss://api.brandmeister.network/lh/socket.io/`). It is the feed BrandMeister's own Hoseline web player uses and needs no login. After the socket.io handshake the server sends `join "everything"` and `sendCurrentSessions`; every transmission then arrives as an `mqtt` event whose `payload` is a JSON string (`SessionID`, `SourceCall`, `SourceName`, `SourceID`, `DestinationID`, `DestinationName`, `Start`/`Stop` in epoch seconds, `CallTypes`, `LinkTypeName`, `Event` = `Session-Start` / `Session-Update` / `Session-Stop`). Its own parser: `parseDmrEvent()`. Talkgroup names for quiet talkgroups come from `DMR_TALKGROUP_URL` (public JSON, number → name, refreshed daily; failure is not fatal).
+
+**Limits — read before changing anything here:**
+* No published terms of use were found for the stream. Be a light user: the stream is opened only while a browser is showing the DMR tab (`dmr_watch`) and closed `DMR_IDLE_STOP_MS` (10 min) after the last one leaves. Do not open it at startup.
+* BrandMeister's dashboard web pages refuse scripted access (HTTP 403). Never fetch them.
+* Never connect to Hoseline's audio stream or play audio inside Spot On. "Listen" is a link that opens Hoseline itself (`DMR_LISTEN_URL` + talkgroup number) in a new browser tab.
+* Private calls are never kept or shown — group voice calls only.
+* Only registered talkgroups (ones the network publishes a name for) are listed. Unnamed numbers are a repeater's or one operator's own channel and are left out, unless the user starred that number.
+* The talkgroup name links to its page on the BrandMeister wiki (`DMR_INFO_URL` + number), opened by the user's browser. The wiki blocks scripted access — never fetch it from the server. Not every talkgroup has a page written; the link's tooltip says so.
+
+**What the server keeps** (the stream is about 20 messages a second; browsers never get it raw):
+* `dmrActive` — transmissions in progress, by session. Dropped if no end is reported within `DMR_SESSION_TIMEOUT_MS`.
+* `dmrEnded` — finished transmissions from the last `DMR_WINDOW_MS` (15 min).
+* Key-ups shorter than `DMR_MIN_TALK_MS` (2 s, kerchunks) are neither shown nor counted.
+* Every `DMR_BROADCAST_MS` (3 s) `dmrSummary()` builds one summary and `dmrPayload()` sends each watching browser: `talking` (longest first, max 200), `talkgroups` (top 100 by talk time, plus that browser's starred talkgroups even when quiet), totals and `health`.
+
+**Honest state:** `health.status` is `IDLE`, `CONNECTING`, `OK` or `DOWN` (with the reason). A lost or silent stream (no data for `DMR_STALL_MS`) is reconnected with a growing delay (5 s to 5 min) and the tab's source line says in red that the lists are not live. Because counting starts when the tab is first opened, the source line says so until a full 15 minutes have been counted. Unreadable messages are counted and shown, never dropped silently.
+
+**Tab UI:** filter bar (My talkgroups only, Search, Clear, Add talkgroup by number) → **My Talkgroups** (starred, always listed) → **Talking Now** → **Busiest Talkgroups — Last 15 Minutes** → source line. Callsigns are clickable for QRZ / dupe check; stations with no registered callsign show as "ID nnnnnnn". Starred talkgroups are saved in the browser (localStorage `dxspots_dmr_favs`, max 100). The lists redraw every 3 s; a redraw is held while the mouse button is down so a click always lands on the row that was pressed.
+
+DMR activity is not included in Search All (it changes every few seconds).
+
+- Browser → server WS message `dmr_watch` `{ on, favorites[] }` (sent on tab switches, favorite changes and reconnect)
+- Server → browser WS message `dmr_refresh` `{ talking, talkingTotal, talkgroups, activeTalkgroups, transmissions, health, network, listenUrl, infoUrl, windowMinutes }`
 
 ## SOTA Removed
 
