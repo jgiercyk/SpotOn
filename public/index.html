@@ -5246,9 +5246,19 @@
     const msgEl = document.getElementById('qrzMsg');
     msgEl.textContent = 'Testing login…'; msgEl.style.color = '#888';
     try {
-      const r = await fetch('/api/qrz/test', { method: 'POST' });
+      // Test what is typed (blank fields mean "the saved value"), so a login can be checked before saving
+      const r = await fetch('/api/qrz/test', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: document.getElementById('cfgQrzUsername').value,
+          password: document.getElementById('cfgQrzPassword').value,
+        }),
+      });
       const d = await r.json();
-      if (r.ok) { msgEl.textContent = 'Login successful!'; msgEl.style.color = '#80d880'; }
+      if (r.ok) {
+        msgEl.textContent = d.saved ? 'Login successful!' : 'Login successful — press Save Credentials to keep it.';
+        msgEl.style.color = '#80d880';
+      }
       else { msgEl.textContent = 'Login failed: ' + (d.error || 'Unknown error'); msgEl.style.color = '#ff6666'; }
     } catch (e) { msgEl.textContent = 'Error: ' + e.message; msgEl.style.color = '#ff6666'; }
   });

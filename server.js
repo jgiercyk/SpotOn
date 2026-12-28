@@ -1616,15 +1616,20 @@ function xmlVal(xml, tag) {
   return m ? m[1].trim() : '';
 }
 
-async function qrzLogin() {
+// Ask QRZ for a session key with the given login. Throws with QRZ's own message when refused.
+async function qrzSessionKey(username, password) {
   const xml = await httpGet(
-    `${QRZ_XML_URL}?username=${encodeURIComponent(qrz.username)};password=${encodeURIComponent(qrz.password)};agent=${QRZ_AGENT}`
+    `${QRZ_XML_URL}?username=${encodeURIComponent(username)};password=${encodeURIComponent(password)};agent=${QRZ_AGENT}`
   );
   const key = xmlVal(xml, 'Key');
   const err = xmlVal(xml, 'Error');
   if (err) throw new Error(err);
   if (!key) throw new Error('No session key returned');
-  qrz.sessionKey = key;
+  return key;
+}
+
+async function qrzLogin() {
+  qrz.sessionKey = await qrzSessionKey(qrz.username, qrz.password);
 }
 
 async function qrzLookup(call) {
@@ -1940,8 +1945,9 @@ app.get('/api/qrz/status', (_req, res) => {
 
 app.post('/api/qrz/credentials', (req, res) => {
   const { username = '', password = '', enabled = false } = req.body || {};
+  // Stray spaces from copy-and-paste are the usual reason a correct login is refused
   const finalUser = String(username).trim() || qrz.username;
-  const finalPass = String(password)        || qrz.password;
+  const finalPass = String(password).trim() || qrz.password;
   try {
     saveEnvFile(finalUser, finalPass, Boolean(enabled));
   } catch (e) {
@@ -1950,12 +1956,20 @@ app.post('/api/qrz/credentials', (req, res) => {
   res.json({ ok: true, enabled: qrz.enabled, configured: !!(qrz.username && qrz.password) });
 });
 
-app.post('/api/qrz/test', async (_req, res) => {
-  if (!qrz.username || !qrz.password) {
-    return res.status(400).json({ error: 'QRZ credentials not configured' });
+// Tests the login typed in Configure when one is sent (blank fields fall back to the saved
+// values), so Test Login works before Save. Nothing is stored by a test.
+app.post('/api/qrz/test', async (req, res) => {
+  const { username = '', password = '' } = req.body || {};
+  const user = String(username).trim() || qrz.username;
+  const pass = String(password).trim() || qrz.password;
+  if (!user || !pass) {
+    return res.status(400).json({ error: 'Enter your QRZ username and password first' });
   }
-  try { await qrzLogin(); res.json({ ok: true }); }
-  catch (e) { res.status(400).json({ error: e.message }); }
+  try {
+    const key = await qrzSessionKey(user, pass);
+    if (user === qrz.username && pass === qrz.password) qrz.sessionKey = key;
+    res.json({ ok: true, saved: user === qrz.username && pass === qrz.password });
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 app.get('/api/qrz/lookup', async (req, res) => {

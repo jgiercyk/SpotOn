@@ -334,7 +334,7 @@ Configure has a **Get from QRZ** button next to Home Grid. A QRZ lookup never ov
 
 # QRZ XML Lookup
 
-Optional. Triggered by user action only — never automatic. Credentials stored as backend environment variables (`QRZ_USERNAME`, `QRZ_PASSWORD`, `QRZ_ENABLED`) in the gitignored `.env` file. Never exposed to browser, never committed.
+Optional. Triggered by user action only — never automatic. Credentials stored as backend environment variables (`QRZ_USERNAME`, `QRZ_PASSWORD`, `QRZ_ENABLED`) in the gitignored `.env` file. Never exposed to browser, never committed. **Test Login** in Configure tests what is typed (blank fields fall back to the saved values) without saving, so a login can be checked before Save; username and password are trimmed of stray spaces.
 
 Popup shows: Callsign, Name, City, State, Country, Grid, County, CQ Zone, ITU Zone, QRZ URL.
 
