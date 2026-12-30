@@ -22,7 +22,7 @@ things are sent out so that Spot On can work:
    sent there.
  * The tabs load their lists (spots, special events, nets, news,
    contests, band conditions, DMR activity, the SKCC member
-   list) from the websites
+   list, the shortwave schedule) from the websites
    named on each tab.
 
 Nothing else you type leaves your PC.
@@ -30,6 +30,10 @@ Nothing else you type leaves your PC.
 The live band activity comes from PSK Reporter:
 Data from PSK Reporter by Philip Gladstone. Live spots from
 mqtt.pskreporter.info by Tom Fanning M0LTE.
+
+The shortwave schedule comes from the EiBi lists by
+Eike Bierwirth (www.eibispace.de). Transmitter power
+comes from the HFCC public schedule (new.hfcc.org).
 
 
 IF YOU INSTALLED SPOT ON WITH ITS SETUP PROGRAM

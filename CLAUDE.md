@@ -28,6 +28,7 @@ Current goals:
 * Show this week's contests (on now / coming up) with a rules link for each.
 * Show live DMR activity on the BrandMeister network (talking now, busiest talkgroups) with a Listen link for each talkgroup.
 * Show Straight Key Century Club (SKCC) activity: members heard on CW, the January K3Y chart, and the club's events.
+* Show shortwave broadcast schedules: which stations are on the air now, on which frequency and in which language.
 * Teach something small all the time: the lesson bar ("Every day's a school day").
 
 ---
@@ -85,6 +86,8 @@ Local Backend (Node.js / Express)
       ├── HTTP Polling       → News RSS feeds (ten sites, see News Tab)
       ├── HTTP Polling       → WA7BNM Contest Calendar (ICS calendar file)
       ├── HTTP Polling       → SKCC member roster (text file, once a day)
+      ├── HTTP Polling       → EiBi shortwave schedules (two text files, once a day, only once the Shortwave tab has been opened)
+      ├── HTTP Polling       → HFCC public schedule (one zip: transmitter power; fetched together with the EiBi files)
       ├── MQTT over TLS      → PSK Reporter live feed (band strip; only with a Home Grid)
       └── WebSocket stream   → BrandMeister last-heard feed (DMR tab, only while that tab is on screen)
 ```
@@ -114,14 +117,14 @@ Established by the boilerplate audit. Keep new code inside these lines.
 * Manual-refresh routes are throttled with `makeThrottle` (`{ busy, mark, failed }`): Special Events, News, Active Nets and the RBN skimmer list one per 60 s; QRZ Test Login one per 10 s (`QRZ_TEST_MIN_MS`). A throttled request answers 429. A refresh that failed (a source that did not load, no skimmers read) calls `failed()`, which shortens the wait to `REFRESH_RETRY_GUARD_MS` (10 s), so the user can try again soon after a failure but not hammer the site. The Special Events refresh runs each running SE source's poll (`runPollLoop`) and answers "No Special Events source is running. Press Connect first." when none is. The refresh routes use one friendly sentence, `THROTTLED_MESSAGE` ("Refreshed a moment ago — please wait a minute."), which must never read like a failure; Test Login says "Tested a moment ago — please wait a few seconds and try again."
 
 **One way to do each thing (server.js).**
-* `httpGet` is the only outbound HTTP function: 15 s timeout, 5 redirects, 10 MB cap, http/https only. It rejects a response with status 400 or higher ("The site answered with an error (404 Not Found)") and a redirect to a malformed address — an error page is never treated as data. Every rejection is a plain sentence made by `plainNetError(e, what)` (also used for telnet errors): "No internet connection, or the name of the site could not be found", "The site refused the connection", "The site did not answer in time", "The connection was dropped", "The site sent something that is not the expected data". "Did not answer in time" covers both a site that never answers and one that starts a reply and then stalls. An error with a code it does not know becomes the general "The site could not be reached, or it sent something unexpected" (the raw text goes to the server log as `[net] …`); a plain `Error` with no code is already a sentence and passes through. Feed bodies are parsed with `parseFeedJson`, which turns a non-JSON page into that last sentence. Callers show `e.message` as is — never add system codes (ECONNREFUSED…) to what the user sees. `openDmrStream` is the only outbound WebSocket; `openPskStream` is the only outbound MQTT connection.
+* `httpGet` is the only outbound HTTP function: 15 s timeout, 5 redirects, 10 MB cap, http/https only. Replies are read as UTF-8 unless the caller names another encoding (its fourth argument; the EiBi files are `latin1`, and so is the HFCC zip, whose bytes `latin1` keeps whole). It rejects a response with status 400 or higher ("The site answered with an error (404 Not Found)") and a redirect to a malformed address — an error page is never treated as data. Every rejection is a plain sentence made by `plainNetError(e, what)` (also used for telnet errors): "No internet connection, or the name of the site could not be found", "The site refused the connection", "The site did not answer in time", "The connection was dropped", "The site sent something that is not the expected data". "Did not answer in time" covers both a site that never answers and one that starts a reply and then stalls. An error with a code it does not know becomes the general "The site could not be reached, or it sent something unexpected" (the raw text goes to the server log as `[net] …`); a plain `Error` with no code is already a sentence and passes through. Feed bodies are parsed with `parseFeedJson`, which turns a non-JSON page into that last sentence. Callers show `e.message` as is — never add system codes (ECONNREFUSED…) to what the user sees. `openDmrStream` is the only outbound WebSocket; `openPskStream` is the only outbound MQTT connection.
 * `writeFileAtomic` is the only way config files are written (temp file + rename). Save functions throw on failure and change in-memory settings only after the file is on disk; routes answer 500 with the reason — never `ok` for a save that did not happen.
 * `makeBoundedCache` for every lookup cache (QRZ, POTA park): 500 entries, 12 h.
 * `sanitizeSource` validates every source the browser sends (name cut to `SOURCE_NAME_MAX_LENGTH` = 60, type, host/port or http(s) URL, poll interval clamped to 30 s – 24 h) and passes on only the fields the server uses. `startSource` starts any type and first stops any instance already running under the same name; `stopSource` releases any type's timers/socket. Source names identify running sources, so `/api/connect` refuses two sources with the same name (after the cut to 60 characters) and names them in its answer. At most `MAX_SOURCES` (40) sources: `/api/connect` refuses a longer list, `/api/source/start` refuses a new source when 40 are already present.
 * Polled sources (DX Summit, POTA, all Special Events types) share one lifecycle: `pollerFor` → `runPollLoop` → `startPolledSource`. Telnet sources (DX cluster, RBN) share `openTelnetSocket`. A stopped or restarted source can never act on its replacement (`isCurrentSource`): every timer and socket handler of a source lives on the source object, is cleared by `stopSource`, and re-checks `isCurrentSource` (and a poll re-checks it after each `await`) before it does anything. A source stopped while its poll was in flight reports nothing.
 * A failed poll of any polled source is retried on the `FETCH_RETRY_DELAYS_MS` steps (1, 2, 5, 10 minutes, never longer than the source's own interval) until one succeeds, then the normal interval resumes (`retryAfterFailedPoll`, `src.failedPolls`, `src.retryAt`; `markPollOk` resets them). The source's error detail ends with "Trying again in 1 minute." (`formatDelay` writes "45 seconds", "1 minute", "10 minutes").
 * Tunable numbers and service URLs are named constants at the top of server.js — no new inline timeouts or URLs.
-* Background fetches that run with or without Connect (solar, RBN skimmer list, nets, news, contests) start only after the server is listening (`startBackgroundFetches`), so a second copy of Spot On on a busy port exits without loading any site. `keepFetching` / `nextFetchDelay` run them: the normal interval after a good fetch; after a failed one the retry delays `FETCH_RETRY_DELAYS_MS` (1, 2, 5, 10 minutes), then the normal interval again. Never retry faster than that — sites such as the contest calendar ask not to be loaded unnecessarily.
+* Background fetches that run with or without Connect (solar, RBN skimmer list, nets, news, contests; the shortwave schedule only once its tab has been opened) start only after the server is listening (`startBackgroundFetches`), so a second copy of Spot On on a busy port exits without loading any site. `keepFetching` / `nextFetchDelay` run them: the normal interval after a good fetch; after a failed one the retry delays `FETCH_RETRY_DELAYS_MS` (1, 2, 5, 10 minutes), then the normal interval again. Never retry faster than that — sites such as the contest calendar ask not to be loaded unnecessarily.
 * `process.on('unhandledRejection')` and `process.on('uncaughtException')` log a timestamped stack to stderr (the launcher sends it to `spoton.log`) and the server keeps running: a hidden server that dies leaves the browser saying "Server not reachable" with nobody to restart it. Every source, poll and route already handles its own errors, so anything reaching these handlers is one failed operation, not corrupt shared state.
 
 **Honest state.** A feed that answers but yields no readable spots is an error, not "connected, 0 spots" (a page whose spots are all ones already shown is fine). When the browser loses the server the status badge says so. Skipped sources are reported in the Console tab. A telnet cluster that is logged in but sends no readable spot is shown as errored, not green (see Connection Behavior).
@@ -144,7 +147,7 @@ Bottom of the window: the lesson bar — EVERY DAY'S A SCHOOL DAY | a short less
 
 Clock bar: UTC clock | Local clock | Solar SSN {n} | SFI {n} | A {n} | Kp {n} | X-Ray {class} | Search All [input ✕] [Search]
 
-Tabs: Live Spots | Special Events | Contests | Active Nets | SKCC | POTA | News | RBN | DMR | 13 Colonies | Field Day | Console | Search
+Tabs: Live Spots | Special Events | Contests | Active Nets | SKCC | POTA | News | Shortwave | RBN | DMR | 13 Colonies | Field Day | Console | Search
 
 Tab order is user-configurable and persisted in localStorage. See **Tab Order** section.
 
@@ -828,6 +831,7 @@ Each tab has a stable internal ID (`TAB_DEFS` in index.html) distinct from its v
 | skcc | SKCC |
 | pota | POTA |
 | news | News |
+| swl | Shortwave |
 | rbn | RBN |
 | dmr | DMR |
 | colonies | 13 Colonies |
@@ -844,7 +848,7 @@ On startup:
 
 Tab bar is rebuilt dynamically by `renderTabBar()` — do not add static event listeners to individual tab buttons. The tab bar uses a single delegated click listener on `#tabBar` for switching; drag handlers are attached directly inside `renderTabBar()`. Tab buttons use `cursor: default` — the draggable attribute would otherwise produce an open-hand cursor, so `cursor: default` is set explicitly on `.tab-btn` and overrides it. Only `.tab-btn.dragging` uses `cursor: grabbing`.
 
-Default order: spots → se → contests → nets → skcc → pota → news → rbn → dmr → colonies → fd → console → search.
+Default order: spots → se → contests → nets → skcc → pota → news → swl → rbn → dmr → colonies → fd → console → search.
 
 ## Drag-and-Drop Reordering
 
@@ -1156,6 +1160,65 @@ Tab ID: `skcc`. Label: `SKCC`. Participates in custom tab ordering. The Straight
 
 - WS message `skcc_status` `{ health: { status, lastRefresh, members, error }, siteName, siteUrl, skedUrl, k3yUrl, eventUrls }` — sent to every new browser and after each roster fetch.
 - Not built: award progress from the HRD log (Centurion / Tribune / Senator counts), the K3Y operator schedule, other club events (SKSA, QSO Party, Slow Speed Saunter, Brag).
+
+## Shortwave Tab
+
+Tab ID: `swl`. Label: `Shortwave`. Participates in custom tab ordering. Not tied to Connect. It lists shortwave (and medium/long wave) broadcast stations: what is on the air now, on which frequency, in which language, aimed where.
+
+**Source: the EiBi schedules** by Eike Bierwirth, `SWL_DATA_URL` (`http://www.eibispace.de/dx/`): the season's schedule `sked-<season>.csv` (about 490 KB, about 9,000 lines) and `README.TXT` (the code tables). Both are ISO-8859-1, so they are read with `httpGet(..., SWL_ENCODING)` — reading them as UTF-8 breaks every accented station name.
+
+**Terms — read before changing anything here** (README.TXT section A, read 2026-12-30): "All my frequency lists are free of cost, and any person is absolutely free to download, use, copy, or distribute these files or to use them within third-party software." The site has no robots.txt. It is one person's hobby site, so be a light user:
+* Nothing is fetched until a browser first opens the Shortwave tab (`GET /api/swl` → `ensureSwlLoading`). After that the schedule and the code file are fetched once a day (`SWL_POLL_MS`) while the server runs; a failed fetch is retried at 1, 2, 5, 10 minutes like every background fetch. Do not fetch at startup and do not fetch more often.
+* The source line under the table names EiBi and links to the site. Keep it.
+* The schedule lists stations, times, languages and target areas. It does not list programme titles; no free source of those was found.
+
+**Season** (`swlSeason`): `a` (summer) from the last Sunday of March to the last Sunday of October, 0100 UTC; `b` (winter) the rest; January to March belongs to the `b` season of the year before (`sked-b26.csv` = winter 2026/27). When the new season's file is not published yet (404) the season before is fetched instead (`fetchSwlSchedule`).
+
+**Schedule parser** (`parseSwlSchedule`, its own format): first line must start `kHz:`; every other line is eleven entries separated by `;` — kHz; `HHMM-HHMM` UTC; days; ITU country; station; language code; target-area code; transmitter-site code; persistence code; start date; stop date. Kept out: persistence 8 (inactive), 4 in a summer file / 5 in a winter file (the other season's times), 90 and up (utility), languages `-HF`, `-TY`, `-EC` (aircraft data, teletype, empty carriers), and days `alt` / `harm` / `imod` (spare frequencies and spurious signals). A line that cannot be read is counted (Console); fewer than `SWL_MIN_ROWS` readable lines is a failure and the last good schedule stays (`STALE`; `FAILED` when none ever loaded).
+* **Days** (`parseSwlDays`): empty = daily; `Mo-Fr` (a range may run through Sunday, `We-Mo`); `SaSu`, `Tu,Th`; digits `1245` (1 = Monday); `24Dec` = that date only; anything else (`irr`, `tent`, `1.Sa`, `Last7`, `Ram`…) becomes a plain note and the row is marked `unsure` — it is listed every day with the note, because the entry does not say which days.
+* **Dates** (`swlDate`): `1712` = 17 December, sent as `MMDD`. A line with both a start and a stop date is only listed between them. A date in brackets (`[0625]`, "last heard") is not a date.
+* Each row goes to the browser as an array: `[kHz, startMin, endMin, dayMask, note, onlyDate, fromDate, toDate, country, station, language, target, site, unsure]` (`dayMask` bit 0 = Monday; `0000-2400` is start = end = 0).
+
+**Code names** (`parseSwlCodes`): README.TXT's "I) Language codes." and "II) Country codes." sections give `{ languages, countries }`, and its "IV) Transmitter site codes." section gives `sites`: `{ AFG: { k: [34.53, 69.33] } }` — per country, each site code (or `''` for the country's main site) with its latitude and longitude (`SWL_SITE_COORD_RE` reads `34N32-69E20` and `38N48'39"-76W52'01"`; a site with no position is left out). Not fatal: if the file cannot be loaded or read the tab shows the bare codes and the source line says so (`health.codesError`).
+
+**Transmitter power: the HFCC public schedule**, `SWL_POWER_DATA_URL` (`https://new.hfcc.org/data/` + `b26/b26allx2.zip`, about 160 KB). The HFCC is where the international broadcasters co-ordinate frequencies; its season file gives, per broadcast, the power in kW, the antenna's bearing and code, and the transmitter site. EiBi has none of this, and station web sites do not publish it in a form a program can read.
+* **Terms:** the page is titled "Public Data Files"; no terms of use and no robots.txt were found (read 2026-12-30). Be a light user: the zip is fetched right after the EiBi files (so: only once the tab has been opened, then once a day). Its failure never triggers the retry steps — it is tried again with the next daily load. `www.hfcc.org` did not answer; `new.hfcc.org` is the working address.
+* **Zip** (`unzipFiles`): a small reader on Node's `zlib` (no added package) — the archive's own list of contents, stored and deflated files only, `ZIP_MAX_ENTRIES` / `ZIP_MAX_ENTRY_BYTES` limits. The zip is fetched through `httpGet` with `latin1` (which keeps the bytes whole).
+* **Schedule parser** (`parseHfccSchedule`, its own format): fixed-width columns whose positions are read from the file's own heading (the `;FREQ STRT STOP …` line and the ruler of dashes and `+` under it). Read: FREQ, STRT, STOP, LOC, POWR, AZIMUTH, ANT, FDATE, TDATE (`ddmmyy`; only broadcasts valid today are kept). An antenna code in `SWL_POWER_ALLROUND_ANT` (the HQ / HX / VM kinds in the zip's antenna.txt) means an all-round antenna: bearing −1. `site.txt` (`parseHfccSites`) gives each LOC code's name and position. Fewer than `SWL_POWER_MIN_ROWS` readable lines is a failure. Rows go to the browser as `[kHz, startMin, endMin, kW, bearing, siteName, lat, lon]`.
+* **Not fatal:** without it the tab shows "—" for power, rates every station as a typical one and says so in the source line (`health.powerError`).
+* **Matching** (browser, `swlPowerFor`): a broadcast gets the power entry on the same frequency with the most shared air time (`swlOverlap`), and — when both positions are known — only one whose site is within `SWL_POWER_SITE_KM` of the EiBi transmitter, so two stations sharing a frequency are not mixed up. Days of the week are not compared. About half of the shortwave broadcasts get a power (2,958 of 5,643 on 2026-12-30); stations outside the HFCC (Sound of Hope, most of Cuba, North Korea, domestic and hobby stations, everything on medium and long wave) show "—".
+
+**Station links** (`swlStationLink`): every station name is a link (new browser tab). `SWL_STATION_SITES` lists the stations whose own web site was opened and checked (the date is in the code); every other station gets a web search for its name (`SWL_SEARCH_URL`). The link's tooltip says which of the two it is. Add a site to the list only after opening it and seeing it is that station's. These are only opened in the browser, never fetched.
+
+**In the browser** (`loadSwl`, `swlBuild`, `renderSwlTab`): the whole schedule is fetched from `/api/swl` the first time the tab is opened and again whenever the server announces a new load (WS `swl_status`). What is on the air is worked out from the PC's clock in UTC (`swlState`: handles broadcasts that run past midnight, all-day entries, day-of-week and date limits) and redrawn every minute.
+* **Filter bar:** Show (On the air now — the default / On now or starting within the hour / The whole day), Band, Language (the last choice is remembered as `dxspots_swl_lang`, loader `loadSwlLang`), Beamed to (with "North America (any part)", `SWL_NORTH_AMERICA`), Search (station, country, language, kHz), **Hide utility stations** (ticked by default, not remembered), Clear.
+* **Utility stations** (`swlNearBroadcastBand`, `SWL_BROADCAST_SHARE`): the schedule also lists coast stations, weather fax, aircraft weather and numbers stations and does not mark them. A station is treated as a broadcaster when at least half of its listed frequencies are in a broadcast band (from 41 m up also within `SWL_BAND_MARGIN_KHZ` of one — some broadcasters sit just outside), or it sends time signals or music; every other station is hidden while the box is ticked. It is a best guess and a few get through either way.
+* **Bands** (`SWL_BANDS`, `swlBand`): the international broadcast bands 120 m to 11 m, "MW/LW" for the long and medium wave broadcast ranges, "—" outside them.
+* **Table** (sortable, `data-wcol`): Freq (kHz), Band, Time (UTC; the tooltip gives the PC's local time), Status ("On now — 25 min left", "Starts in 12 min", "Earlier today"), Chance (the stars, below), Station (a link, see Station links), Power ("250 kW" or "—"; the tooltip gives the site name and antenna direction, `swlPowerTip`), Country, Language, Beamed To (`swlTargetName`), Transmitter (the relay's country when it is not the home country), Days. Built-in order is by frequency. At most `SWL_MAX_ROWS` rows are drawn; the source line says when the list was cut. Below 1000 px the Band, Transmitter and Days columns are hidden (class `swl-wide`) so the station name stays readable.
+* **Honest state:** "Loading the shortwave schedule…" until the first answer; a failed load says why and that Spot On keeps trying; the source line shows NOT UPDATED with the reason for a stale or failed schedule, and always says the listing is a schedule, not a promise.
+
+### Chance of hearing (the stars)
+
+Five stars shown in halves = a score from 0 to 10 (`swlChance`, `swlStarsHtml`): how likely the broadcast is to be heard at the Home Grid with an ordinary receiver. It is rated for now while the broadcast is on the air, otherwise for the moment it starts. **It is a rule of thumb, not a propagation program** — keep the wording honest ("estimate"), and keep the tooltip, which lists in plain sentences what each score was built from. With no Home Grid the column shows "—" and the source line asks for the grid; a transmitter whose position is not known gets "—" too.
+
+What goes in (every number is a named `SWL_` constant):
+* **Path:** distance from the transmitter site (`swlSiteOf`: the row's site code → that country's site, else its main site, else the middle of its sites) to the Home Grid, and the number of hops (`SWL_HOP_MAX_KM` each). Loss grows with distance (`SWL_REF_KM` scores `SWL_REF_SCORE`) and `SWL_HOP_LOSS_DB` per extra hop; `SWL_DB_PER_POINT` dB of loss costs one point.
+* **Frequency against the MUF:** at each reflection point (the middle of each hop) the F2 critical frequency is taken from the sunspot number (`SWL_FO_DAY_MIN` + `SWL_FO_PER_SSN` × SSN by day, `SWL_FO_NIGHT_PART` of that at night, blended through dawn and dusk by the sun's height, `sunSine`) and multiplied by the hop's geometry factor (up to `SWL_M_MAX`). The lowest such MUF along the path counts: a frequency above it loses up to 60 dB.
+* **Daytime absorption:** `SWL_ABSORB` ÷ (MHz + 0.5)² per sunlit hop, more with a high solar flux, doubled in an M-class flare and four times in an X-class one.
+* **Geomagnetic storm:** Kp 5 or more costs 4 dB, 12 dB when a reflection point is beyond `SWL_HIGH_LAT` degrees; Kp 4 costs 4 dB on such a path.
+* **Noise:** 8 dB below 3 MHz, 4 dB below 7 MHz.
+* **Power:** a published power counts against a typical station of `SWL_TYPICAL_KW` (100 kW): 10 × log10(kW ÷ 100) dB, so 500 kW gains about a point and a half and 1 kW loses four. No published power = typical.
+* **Beam with a published bearing** (`swlBeam`): the angle between the antenna's bearing and the direction to the listener — within 25° 1 dB (0 inside the target area), within 60° 4, within 120° 10, behind 8 — plus 3 dB when the listener is far beyond the target. An all-round antenna costs `SWL_ALLROUND_DB`. Without a bearing the target-area rule below is used.
+* **Beam without one** (from the schedule's own advice): the Home Grid inside the target area (`SWL_TARGET_POINTS`: rough centre and radius; a country code uses the middle of that country's sites) = no loss; otherwise by the angle at the transmitter between the target and the listener — in line 1 dB, a little to one side 4, across 10, off the back 6 — plus 3 dB when the listener is far beyond the target; a home service (target is the transmitter's own country) 4 dB, 9 dB beyond 2000 km.
+* **Medium and long wave** (below 1800 kHz) use a distance table instead: ground wave by day, sky wave at night, blended at dawn and dusk. Within `SWL_GROUND_KM` any station scores 9.
+* **Solar numbers** come from the Propagation Bar (`swlSolar`); when they are missing average conditions (`SWL_AVERAGE_SOLAR`) are assumed and the tooltip says so.
+* **Not in it:** the power of stations the HFCC does not list (treated as typical, so a low-power one is rated too high), antenna gain, the listener's antenna and local noise, sporadic-E, long-path, seasonal and latitude differences in the ionosphere, and interference from other stations on the frequency.
+
+The Chance header's first click puts the best first.
+
+- `GET /api/swl` → `{ health: { status, lastRefresh, rows, season, error, codesError, powerRows, powerError }, siteName, siteUrl, languages, countries, sites, rows, power: { siteName, siteUrl, rows } }` (waits for the first load).
+- WS `swl_status` `{ health }` after every load — not sent to a newly connected browser (the tab asks when it is opened).
+- Not built: programme titles, Search All over the schedule, a "tune the radio" action, transmitter site names.
 
 ## Lesson Bar
 

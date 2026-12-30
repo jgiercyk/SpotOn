@@ -322,7 +322,7 @@
   .mode-Voice   { background: #002200; color: #44cc44; border: 1px solid #224422; }
   .mode-Unknown { background: #1a1a1a; color: #9aa4b4;    border: 1px solid #333; }
 
-  th[data-col], th[data-pcol], th[data-scol], th[data-rcol], th[data-sdcol], th[data-fdcol], th[data-dcol], th[data-ccol], th[data-secol] { cursor: pointer; }
+  th[data-col], th[data-pcol], th[data-scol], th[data-rcol], th[data-sdcol], th[data-fdcol], th[data-dcol], th[data-ccol], th[data-secol], th[data-wcol] { cursor: pointer; }
   th[data-col]:hover, th[data-pcol]:hover, th[data-scol]:hover, th[data-rcol]:hover, th[data-sdcol]:hover, th[data-fdcol]:hover, th[data-dcol]:hover { color: #aad4ff; }
   th.sort-asc::after  { content: ' ▲'; font-size: 11px; }
   th.sort-desc::after { content: ' ▼'; font-size: 11px; }
@@ -349,6 +349,20 @@
   td.qrz-link:hover { text-decoration: underline; }
   td.park-link { cursor: pointer; color: #88aacc !important; }
   td.park-link:hover { text-decoration: underline; }
+  /* Shortwave tab */
+  #swlTable td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #swlTable td.swl-freq { font-family: Consolas, monospace; color: #e6e6e6; }
+  #swlTable td.swl-station { color: #e6e6e6; font-weight: 600; }
+  #swlTable td.swl-on   { color: #44ee44; font-weight: 600; }
+  #swlTable td.swl-soon { color: #ffb74d; }
+  #swlTable td.swl-later { color: #bfc7d5; }
+  #swlFilterText { width: 170px; }
+  /* A narrow window drops the two least needed columns so the station name stays readable */
+  @media (max-width: 999px) { #swlTable .swl-wide { display: none; } }
+  #swlFilters select { max-width: 200px; }
+  /* Chance of hearing: five stars, the gold layer cut to the score's width (half stars) */
+  .swl-stars { position: relative; display: inline-block; color: #4a5468; font-size: 15px; line-height: 1; letter-spacing: 1px; white-space: nowrap; cursor: help; }
+  .swl-stars-on { position: absolute; left: 0; top: 0; overflow: hidden; color: #ffd24a; }
   /* The park name opens the park's page on the POTA site; it keeps the cell's own color */
   a.park-site-link { color: inherit; text-decoration: none; }
   a.park-site-link:hover { text-decoration: underline; }
@@ -1030,6 +1044,32 @@
   <span id="spotCount" class="spot-count">0 spots</span>
 </div>
 
+<!-- Shortwave filters -->
+<div id="swlFilters" class="filter-bar" style="display:none">
+  <label>Show</label>
+  <select id="swlFilterWhen" title="Times come from the published schedule; what you can actually hear depends on conditions">
+    <option value="now">On the air now</option>
+    <option value="soon">On now or starting within the hour</option>
+    <option value="all">The whole day</option>
+  </select>
+  <label>Band</label>
+  <select id="swlFilterBand"><option value="">All Bands</option>
+    <option value="120">120m</option><option value="90">90m</option><option value="75">75m</option><option value="60">60m</option>
+    <option value="49">49m</option><option value="41">41m</option><option value="31">31m</option><option value="25">25m</option>
+    <option value="22">22m</option><option value="19">19m</option><option value="16">16m</option><option value="15">15m</option>
+    <option value="13">13m</option><option value="11">11m</option>
+    <option value="1000">Medium and long wave</option><option value="0">Outside the broadcast bands</option>
+  </select>
+  <label>Language</label>
+  <select id="swlFilterLang"><option value="">All Languages</option></select>
+  <label>Beamed to</label>
+  <select id="swlFilterTarget"><option value="">Anywhere</option></select>
+  <label>Search</label><input type="text" class="short-input" id="swlFilterText" placeholder="station, country, kHz…" maxlength="100">
+  <label title="Hides coast stations, weather fax, aircraft weather and numbers stations: stations that never use a broadcast band"><input type="checkbox" id="swlHideUtility" checked> Hide utility stations</label>
+  <button id="swlBtnClear">Clear</button>
+  <span id="swlCount" class="spot-count"></span>
+</div>
+
 <!-- POTA filters -->
 <div id="potaFilters" class="filter-bar" style="display:none">
   <label>Band</label>
@@ -1689,6 +1729,28 @@
     </tr></thead>
     <tbody id="potaBody"></tbody>
   </table>
+</div>
+
+<!-- Shortwave table -->
+<div id="swlWrapper" class="table-wrapper">
+  <table id="swlTable">
+    <thead><tr>
+      <th data-wcol="khz" title="Frequency in kilohertz">Freq</th>
+      <th data-wcol="mb" class="swl-wide" title="Broadcast band (meters)">Band</th>
+      <th data-wcol="start" title="Start and end, UTC. Hover over a time for your local time.">Time</th>
+      <th data-wcol="left" data-col-min="136">Status</th>
+      <th data-wcol="chance" data-col-min="104" title="How likely you are to hear it at your Home Grid right now (or when it starts). Hover over the stars to see why. Click to put the best first.">Chance</th>
+      <th data-wcol="station" data-col-min="150" title="Click a station's name to open its web site (or a web search for it)">Station</th>
+      <th data-wcol="kw" data-col-min="66" title="Transmitter power in kilowatts, where it is published. Hover over a value for the transmitter site and antenna direction.">Power</th>
+      <th data-wcol="country" title="The station's home country">Country</th>
+      <th data-wcol="language">Language</th>
+      <th data-wcol="target" title="The part of the world the broadcast is aimed at">Beamed To</th>
+      <th data-wcol="site" class="swl-wide" title="The country the transmitter is in">Transmitter</th>
+      <th data-wcol="days" class="swl-wide">Days</th>
+    </tr></thead>
+    <tbody id="swlBody"></tbody>
+  </table>
+  <div class="contest-source" id="swlSource"></div>
 </div>
 
 <!-- RBN table -->
@@ -2525,6 +2587,7 @@
     skcc:     'SKCC',
     pota:     'POTA',
     news:     'News',
+    swl:      'Shortwave',
     rbn:      'RBN',
     dmr:      'DMR',
     colonies: '13 Colonies',
@@ -2542,6 +2605,7 @@
     pota:     'Parks on the Air: stations operating from parks right now.',
     skcc:     'Straight Key Century Club: members heard on CW right now, the January K3Y chart, and the club\'s events.',
     news:     'Ham radio news headlines. Click a headline to read the story on its website.',
+    swl:      'Shortwave broadcast stations: what is on the air right now, on which frequency and in which language.',
     rbn:      'Reverse Beacon Network: stations heard by automatic receivers around the world. Start it with the buttons on this tab.',
     dmr:      'DMR digital voice: who is talking now on the BrandMeister network.',
     colonies: '13 Colonies event: spots of the special stations you still need, and your worked chart.',
@@ -2650,6 +2714,8 @@
     show('contestsWrapper',  tab === 'contests' ? 'flex'  : 'none');
     show('dmrFilters',       tab === 'dmr'      ? 'flex'  : 'none');
     show('dmrWrapper',       tab === 'dmr'      ? 'flex'  : 'none');
+    show('swlFilters',       tab === 'swl'      ? 'flex'  : 'none');
+    show('swlWrapper',       tab === 'swl'      ? 'block' : 'none');
     show('skccFilters',      tab === 'skcc'     ? 'flex'  : 'none');
     show('skccWrapper',      tab === 'skcc'     ? 'flex'  : 'none');
     show('coloniesFilters',  tab === 'colonies' ? 'flex'  : 'none');
@@ -2668,6 +2734,7 @@
     if (tab === 'dmr')      renderDmrTab();
     sendDmrWatch();   // the server reads the DMR stream only while this tab is on screen
     if (tab === 'skcc')     renderSkccTab();
+    if (tab === 'swl')      renderSwlTab();
     if (tab === 'colonies') { renderColoniesMatrix(); renderColoniesSpotTable(); }
     if (tab === 'fd')       renderFdPanel();
     if (tab === 'search')   renderSearchResults();
@@ -3119,6 +3186,7 @@
       else if (msg.type === 'news_refresh')        { newsData = msg.data; finishManualRefresh('news'); if (currentTab === 'news') renderNewsTab(); else updateNewsTabCount(); }
       else if (msg.type === 'contests_refresh')    { contestData = msg.data; if (currentTab === 'contests') renderContestsTab(); }
       else if (msg.type === 'skcc_status')         { skccData = msg.data; if (currentTab === 'skcc') renderSkccTab(); }
+      else if (msg.type === 'swl_status')          noteSwlStatus();
       else if (msg.type === 'psk_activity')        { notePskActivity(msg.data); }
       else if (msg.type === 'dmr_refresh')         { dmrData = msg.data; if (currentTab === 'dmr') renderDmrTab(); }
       else if (msg.type === 'rbn_spot')     { addRbnSpot(msg.data); }
@@ -3760,7 +3828,8 @@
   const DAY_START_HOUR = 6, DAY_END_HOUR = 18;  // "daytime" by the PC clock when no Home Grid is set
 
   // Is the sun above the horizon at this place and moment? (Standard low-precision solar position.)
-  function sunIsUp(lat, lon, ms) {
+  // Sine of the sun's height above the horizon at a place and moment (above 0 = the sun is up)
+  function sunSine(lat, lon, ms) {
     const rad = Math.PI / 180;
     const d = ms / 86400000 - 10957.5;                     // days since 2000-01-01 12:00 UTC
     const g = (357.529 + 0.98560028 * d) * rad;
@@ -3770,8 +3839,9 @@
     const ra  = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
     const gmstHours = 18.697374558 + 24.06570982441908 * d;
     const hourAngle = (gmstHours * 15 + lon) * rad - ra;
-    return Math.sin(lat * rad) * Math.sin(dec) + Math.cos(lat * rad) * Math.cos(dec) * Math.cos(hourAngle) > 0;
+    return Math.sin(lat * rad) * Math.sin(dec) + Math.cos(lat * rad) * Math.cos(dec) * Math.cos(hourAngle);
   }
+  function sunIsUp(lat, lon, ms) { return sunSine(lat, lon, ms) > 0; }
   // Day or night where the user is: by the sun at the Home Grid, else by the PC's clock
   function userDaytime(now) {
     const home = gridToLatLon(loadHomeStation().grid);
@@ -6476,6 +6546,570 @@
   const K3Y_DX_COMMENT_RE = /\b(SKM|K3Y)\b/i;    // members outside the US sign their own call and send "CQ SKM"
   const K3Y_DX_AREA = 'DX';
 
+  // --- Shortwave tab ---
+  // Broadcast schedules from the EiBi lists. The server fetches the schedule the first time this tab
+  // is opened (GET /api/swl) and once a day after that; the whole schedule is kept here and what is
+  // on the air is worked out from the PC's clock, redrawn every minute.
+  const SWL_MAX_ROWS   = 2500;        // rows drawn at most; the source line says when the list was cut
+  const SWL_SOON_MIN   = 60;          // "starting within the hour"
+  const SWL_DAY_MIN    = 1440;
+  const KEY_SWL_LANG   = 'dxspots_swl_lang';
+  const SWL_CODE_RE    = /^[-A-Za-z0-9]{1,6}$/;
+  // The last language chosen is remembered; anything saved that is not a language code means "all"
+  function loadSwlLang() { const v = localStorage.getItem(KEY_SWL_LANG); return v && SWL_CODE_RE.test(v) ? v : ''; }
+  // International broadcast bands: [meters, from kHz, to kHz]
+  const SWL_BANDS = [[120, 2300, 2495], [90, 3200, 3400], [75, 3900, 4000], [60, 4750, 5060], [49, 5900, 6200], [41, 7200, 7450],
+    [31, 9400, 9900], [25, 11600, 12100], [22, 13570, 13870], [19, 15100, 15800], [16, 17480, 17900], [15, 18900, 19020],
+    [13, 21450, 21850], [11, 25670, 26100]];
+  const SWL_LW_MW_KHZ = [[148, 284], [526, 1710]];   // long wave and medium wave broadcasting
+  function swlIsLwMw(khz) { return SWL_LW_MW_KHZ.some(([from, to]) => khz >= from && khz <= to); }
+  const SWL_MW = 1000;                // "band" value for medium and long wave; 0 = outside the broadcast bands
+  function swlBand(khz) {
+    if (swlIsLwMw(khz)) return SWL_MW;
+    const b = SWL_BANDS.find(([, from, to]) => khz >= from && khz <= to);
+    return b ? b[0] : 0;
+  }
+  // A station counts as a broadcaster when at least SWL_BROADCAST_SHARE of its listed frequencies are in
+  // a broadcast band, or it sends time signals or music. From 41 m up, a frequency within
+  // SWL_BAND_MARGIN_KHZ of a band counts too: some broadcasters sit just outside one (below 41 m that
+  // margin is full of coast stations). Every other station (coast stations, weather fax, aircraft
+  // weather, numbers stations: they use the odd broadcast-band frequency at most) is a utility
+  // station. The schedule itself does not mark them, so this is a best guess.
+  const SWL_BROADCAST_SHARE = 0.5;
+  const SWL_BAND_MARGIN_KHZ = 150;
+  const SWL_MARGIN_FROM_KHZ = 7200;
+  const SWL_ALWAYS_BROADCAST = new Set(['-TS', '-MX']);
+  function swlNearBroadcastBand(khz) {
+    return swlIsLwMw(khz) || SWL_BANDS.some(([, from, to]) => {
+      const margin = from >= SWL_MARGIN_FROM_KHZ ? SWL_BAND_MARGIN_KHZ : 0;
+      return khz >= from - margin && khz <= to + margin;
+    });
+  }
+  function swlBandLabel(mb) { return mb === SWL_MW ? 'MW/LW' : mb ? `${mb}m` : '—'; }
+  // Target-area codes of the schedule (its README.TXT, section III). A code may also be a country code,
+  // or one of these with C/E/N/S/W in front ("WEu" = West Europe).
+  const SWL_TARGETS = { Af: 'Africa', Am: 'The Americas', As: 'Asia', Car: 'Caribbean', Cau: 'Caucasus', CIS: 'Former Soviet Union',
+    CNA: 'Central North America', ENA: 'Eastern North America', WNA: 'Western North America', Eu: 'Europe', FE: 'Far East',
+    Glo: 'Worldwide', In: 'Indian subcontinent', LAm: 'Latin America', ME: 'Middle East', NAO: 'North Atlantic', Oc: 'Oceania',
+    SAO: 'South Atlantic', SEA: 'South East Asia', SEE: 'South East Europe', Sib: 'Siberia', Tib: 'Tibet', WIO: 'Western Indian Ocean' };
+  const SWL_TARGET_PARTS = { C: 'Central', E: 'East', N: 'North', S: 'South', W: 'West' };
+  const SWL_TARGET_BASES = { Af: 'Africa', Am: 'America', As: 'Asia', Eu: 'Europe', In: 'India', Oc: 'Oceania' };
+  // Codes that reach a listener in North America, for the "North America (any part)" choice
+  const SWL_NORTH_AMERICA = new Set(['NAm', 'ENA', 'WNA', 'CNA', 'Am', 'Glo', 'USA', 'CAN', 'ALS']);
+  const SWL_TARGET_NA = '*na';
+  function swlTargetName(code, countries) {
+    if (!code) return '';
+    if (SWL_TARGETS[code]) return SWL_TARGETS[code];
+    if (countries[code]) return countries[code];
+    const part = SWL_TARGET_PARTS[code[0]], base = SWL_TARGET_BASES[code.slice(1)];
+    return part && base ? `${part} ${base}` : code;
+  }
+  // The schedule's country list uses formal names; these read better in a narrow column
+  const SWL_SHORT_COUNTRIES = { 'United Kingdom of Great Britain and Northern Ireland': 'United Kingdom', 'United States of America': 'USA',
+    "China (People's Republic)": 'China', 'Korea, South (Republic)': 'South Korea', "Korea, North (Democratic People's Republic)": 'North Korea',
+    'Russian Federation': 'Russia', 'Brasil': 'Brazil' };
+  const SWL_DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const SWL_MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function swlDateLabel(mmdd) { return `${Number(mmdd.slice(2))} ${SWL_MONTH_LABELS[Number(mmdd.slice(0, 2)) - 1] || ''}`; }
+  function swlDaysText(mask, note, onlyDate, from, to) {
+    let text;
+    if (onlyDate) text = `${swlDateLabel(onlyDate)} only`;
+    else if (mask === 127) text = from && to ? `${swlDateLabel(from)} – ${swlDateLabel(to)}` : 'Daily';
+    else {
+      const on = SWL_DAY_LABELS.map((_, i) => !!(mask & (1 << i)));
+      // A single run of days, possibly running through Sunday into Monday, reads "Mon–Fri"
+      const starts = on.map((v, i) => v && !on[(i + 6) % 7] ? i : -1).filter(i => i >= 0);
+      const count = on.filter(Boolean).length;
+      text = starts.length === 1 && count > 2
+        ? `${SWL_DAY_LABELS[starts[0]]}–${SWL_DAY_LABELS[(starts[0] + count - 1) % 7]}`
+        : SWL_DAY_LABELS.filter((_, i) => on[i]).join(' ');
+    }
+    return note ? (text === 'Daily' ? note : `${text}, ${note}`) : text;
+  }
+  function swlClock(min) { return String(Math.floor(min / 60)).padStart(2, '0') + String(min % 60).padStart(2, '0'); }
+  function swlSpan(min) { return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min`; }
+
+  // --- Shortwave: chance of hearing a broadcast at the Home Grid ---
+  // A rule-of-thumb estimate, 0 to 10 (shown as five stars, in halves), of how likely a broadcast is
+  // to be heard with an ordinary receiver. It is NOT a propagation program: it combines the things that
+  // matter most, each with a simple rule, and every score's tooltip says what it was built from.
+  //   * path: distance from the transmitter site and the number of hops off the ionosphere
+  //   * frequency against the highest usable frequency (MUF) for the path, from the sunspot number and
+  //     day or night at each point where the signal is reflected
+  //   * daytime absorption, strongest on low frequencies (stronger still during a solar flare)
+  //   * geomagnetic storm (Kp), worst on paths through high latitudes
+  //   * the beam: where the broadcast is aimed compared with where the listener is
+  // The schedule does not give transmitter power, so a typical broadcast transmitter is assumed.
+  const SWL_EARTH_KM      = 6371;
+  const SWL_HOP_MAX_KM    = 3500;     // longest single hop off the F2 layer
+  const SWL_LAYER_KM      = 300;      // height of the F2 layer
+  const SWL_M_MAX         = 3.4;      // most the MUF exceeds the critical frequency (a long, low hop)
+  const SWL_FO_DAY_MIN    = 4.5;      // daytime F2 critical frequency (MHz) at sunspot number 0 ...
+  const SWL_FO_PER_SSN    = 0.045;    // ... and what each sunspot adds
+  const SWL_FO_NIGHT_PART = 0.45;     // night critical frequency as a part of the daytime one
+  const SWL_FO_NIGHT_MIN  = 2.5;
+  const SWL_ABSORB        = 700;      // daytime absorption per hop in dB at (f + 0.5 MHz) = 1, falling with frequency squared
+  const SWL_HOP_LOSS_DB   = 5;        // each hop after the first
+  const SWL_REF_KM        = 3000;     // distance at which a typical broadcaster in its beam scores SWL_REF_SCORE
+  const SWL_REF_SCORE     = 9;
+  const SWL_DB_PER_POINT  = 5;        // dB of loss that costs one point of ten
+  const SWL_GROUND_KM     = 80;       // nearer than this the ground wave is heard whatever the ionosphere does
+  const SWL_HIGH_LAT      = 55;       // a reflection point beyond this latitude suffers in a geomagnetic storm
+  const SWL_AVERAGE_SOLAR = { ssn: 60, sfi: 100, kp: 2, flare: '' };
+  // Rough centres of the schedule's target areas: [latitude, longitude, radius in km of "inside it"]
+  const SWL_TARGET_POINTS = {
+    Af: [0, 20, 3500], Am: [15, -90, 5000], As: [35, 100, 4000], Car: [18, -75, 1500], Cau: [42, 45, 800], CIS: [55, 60, 3500],
+    CNA: [40, -98, 1500], ENA: [40, -78, 1500], WNA: [42, -118, 1500], NAm: [45, -100, 3000], Eu: [50, 10, 2200], FE: [35, 120, 2500],
+    In: [22, 78, 1800], LAm: [-10, -65, 4500], ME: [30, 45, 1800], NAO: [45, -35, 2000], Oc: [-25, 140, 3500], SAO: [-25, -15, 2500],
+    SEA: [10, 105, 2000], SEE: [42, 23, 800], Sib: [60, 100, 2500], Tib: [31, 90, 900], WIO: [-10, 55, 2000],
+    SAm: [-15, -60, 3500], CAm: [15, -90, 1500], NAf: [28, 10, 2500], WAf: [10, -5, 2000], EAf: [0, 38, 2000], CAf: [0, 20, 2000],
+    SAf: [-25, 25, 2000], WEu: [48, 2, 1200], EEu: [52, 30, 1500], NEu: [60, 15, 1300], SEu: [41, 15, 1300], CEu: [50, 15, 900],
+    SAs: [22, 78, 1800], CAs: [42, 65, 1500], EAs: [35, 115, 2500], WAs: [33, 45, 1800], NAs: [55, 90, 2500], NIn: [28, 78, 1000],
+    SIn: [12, 78, 1000], WOc: [-25, 125, 1800], EOc: [-15, -150, 3000], NOc: [15, 150, 3000], SOc: [-40, 150, 2000] };
+  const SWL_COUNTRY_RADIUS_KM = 1200;
+
+  // Transmitter power and antenna direction, where the HFCC schedule gives them (swlData.power)
+  const SWL_TYPICAL_KW    = 100;      // what a station is taken to run when its power is not published
+  const SWL_POWER_SITE_KM = 500;      // a power entry further than this from the schedule's transmitter is another station on the frequency
+  const SWL_ALLROUND_DB   = 4;        // an all-round antenna against a beam pointed at the listener
+  const SWL_COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+  const swlCompass = deg => SWL_COMPASS[Math.round(deg / 45) % 8];
+  // Station web sites. Each address was opened and checked on 2026-12-30; a station not listed here
+  // gets a web search for its name instead. [what the schedule's station name starts with, address]
+  const SWL_SEARCH_URL = 'https://www.google.com/search?q=';
+  const SWL_STATION_SITES = [
+    [/^BBC\b/, 'https://www.bbc.co.uk/worldserviceradio'],
+    [/^(Voice of America|VoA)\b/, 'https://www.voanews.com/'],
+    [/^China Radio Int/, 'https://chinaplus.cri.cn/'],
+    [/^(China National Radio|CNR ?\d)(?!.*Jammer)/, 'https://www.cnr.cn/'],
+    [/^Radio Romania/, 'https://www.rri.ro/en'],
+    [/^Radio Exterior Espa/, 'https://www.rtve.es/radio/radio-exterior/'],
+    [/^Radio Taiwan Int/, 'https://www.rti.org.tw/en/index'],
+    [/^Radio Prague/, 'https://english.radio.cz/'],
+    [/^Radio Slovakia Int/, 'https://enrsi.stvr.sk/'],
+    [/^KBS World/, 'https://world.kbs.co.kr/service/index.htm?lang=e'],
+    [/^Adventist World Radio/, 'https://awr.org/'],
+    [/^Bible Voice/, 'https://www.bvbroadcasting.org/'],
+    [/^FEBC\b/, 'https://www.febc.org/'],
+    [/^Trans World Radio/, 'https://www.twr.org/'],
+    [/^Radio Mart[ií]/, 'https://www.martinoticias.com/'],
+    [/^WWVH? /, 'https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv'],
+    [/^Radio Farda/, 'https://www.radiofarda.com/'],
+    [/^Radio Habana Cuba/, 'https://www.radiohc.cu/en/home/'],
+    [/^Radio Free Asia/, 'https://www.rfa.org/english/'],
+    [/^Radio Vaticana/, 'https://www.vaticannews.va/en.html'],
+    [/^Voice of Hope/, 'https://www.voiceofhope.com/'],
+    [/^WBCQ/, 'https://www.wbcq.com/'],
+    [/^WRMI/, 'https://wrmi.net/'],
+    [/^WWCR/, 'https://www.wwcr.com/'],
+    [/^NHK /, 'https://www3.nhk.or.jp/nhkworld/'],
+    [/^AIR /, 'https://akashvani.gov.in/'],
+    [/^Radio Nikkei/, 'https://www.radionikkei.jp/'],
+    [/^Radio Pakistan/, 'https://www.radio.gov.pk/'],
+    [/^R\.Algiers/, 'https://www.radioalgerie.dz/'],
+    [/^KNLS/, 'https://www.knls.org/'],
+    [/^HCJB/, 'https://www.hcjb.org/'],
+    [/^Voice of Indonesia/, 'https://voinews.id/'],
+    [/^Sound of Hope/, 'https://www.soundofhope.org/'],
+    [/^RNZ /, 'https://www.rnz.co.nz/international'],
+    [/^Radio France Int/, 'https://www.rfi.fr/en/'],
+  ];
+  // { url, known }: the station's own site when it is listed above, else a web search for its name
+  function swlStationLink(station) {
+    const hit = SWL_STATION_SITES.find(([re]) => re.test(station));
+    return hit ? { url: hit[1], known: true } : { url: SWL_SEARCH_URL + encodeURIComponent(`${station} radio station`), known: false };
+  }
+  // Minutes two daily time spans share (a span may run past midnight; start = end is the whole day)
+  function swlOverlap(s1, e1, s2, e2) {
+    const spans = (s, e) => s === e ? [[0, SWL_DAY_MIN]] : s < e ? [[s, e]] : [[s, SWL_DAY_MIN], [0, e]];
+    let shared = 0;
+    for (const [a, b] of spans(s1, e1)) for (const [c, d] of spans(s2, e2)) shared += Math.max(0, Math.min(b, d) - Math.max(a, c));
+    return shared;
+  }
+  // The power entry for a broadcast: same frequency, the most shared air time, and (where both
+  // positions are known) the same transmitter site. null when the power schedule does not list it.
+  function swlPowerFor(b, byKhz) {
+    let best = null, bestShared = 0;
+    for (const p of byKhz.get(b.khz) || []) {
+      const shared = swlOverlap(b.start, b.end, p[1], p[2]);
+      if (shared <= bestShared) continue;
+      if (b.tx && p[6] !== null && swlKm(b.tx, [p[6], p[7]]) > SWL_POWER_SITE_KM) continue;
+      best = p; bestShared = shared;
+    }
+    return best;
+  }
+
+  const swlRad = d => d * Math.PI / 180, swlDeg = r => r * 180 / Math.PI;
+  function swlKm(a, b) {
+    const dLat = swlRad(b[0] - a[0]), dLon = swlRad(b[1] - a[1]);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(swlRad(a[0])) * Math.cos(swlRad(b[0])) * Math.sin(dLon / 2) ** 2;
+    return SWL_EARTH_KM * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+  }
+  function swlBearing(a, b) {     // compass direction from a to b, degrees
+    const la = swlRad(a[0]), lb = swlRad(b[0]), dLon = swlRad(b[1] - a[1]);
+    return (swlDeg(Math.atan2(Math.sin(dLon) * Math.cos(lb), Math.cos(la) * Math.sin(lb) - Math.sin(la) * Math.cos(lb) * Math.cos(dLon))) + 360) % 360;
+  }
+  function swlPointAlong(a, b, part) {   // the point `part` (0 to 1) of the way along the great circle from a to b
+    const la = swlRad(a[0]), lo = swlRad(a[1]), lb = swlRad(b[0]), lp = swlRad(b[1]);
+    const va = [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)];
+    const vb = [Math.cos(lb) * Math.cos(lp), Math.cos(lb) * Math.sin(lp), Math.sin(lb)];
+    const ang = Math.acos(Math.max(-1, Math.min(1, va[0] * vb[0] + va[1] * vb[1] + va[2] * vb[2])));
+    if (ang < 1e-6) return [a[0], a[1]];
+    const ka = Math.sin((1 - part) * ang) / Math.sin(ang), kb = Math.sin(part * ang) / Math.sin(ang);
+    const v = [ka * va[0] + kb * vb[0], ka * va[1] + kb * vb[1], ka * va[2] + kb * vb[2]];
+    return [swlDeg(Math.atan2(v[2], Math.hypot(v[0], v[1]))), swlDeg(Math.atan2(v[1], v[0]))];
+  }
+  const swlClamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // The solar numbers the estimate uses; average conditions where a number is missing
+  function swlSolar() {
+    const num = (v, fallback) => { const n = parseFloat(v); return Number.isFinite(n) ? n : fallback; };
+    const p = propData || {}, avg = SWL_AVERAGE_SOLAR;
+    return { ssn: num(p.ssn, avg.ssn), sfi: num(p.sfi, avg.sfi), kp: num(p.kIndex, avg.kp),
+      flare: /^[MX]/i.test(String(p.xRay || '')) ? String(p.xRay)[0].toUpperCase() : '', known: !!propData };
+  }
+
+  // Where a broadcast's transmitter is: [lat, lon], or null when the schedule's site list does not say.
+  // A site code that is not listed falls back to the country's main site, then to the middle of its sites.
+  function swlSiteOf(itu, site, sites) {
+    const relay = String(site || '').startsWith('/');
+    const country = relay ? site.slice(1).split('-')[0] : itu;
+    const code = relay ? (site.split('-')[1] || '') : String(site || '');
+    const list = sites[country];
+    if (!list) return null;
+    return list[code] || list[''] || swlCountryCentre(country, sites);
+  }
+  function swlCountryCentre(country, sites) {
+    const all = Object.values(sites[country] || {});
+    if (!all.length) return null;
+    return [all.reduce((s, p) => s + p[0], 0) / all.length, all.reduce((s, p) => s + p[1], 0) / all.length];
+  }
+
+  // How the beam treats the listener: { db, text }. From the schedule's own advice: in the target
+  // area is best, in line with it (in front or behind) is good, across the beam is poor, and a
+  // broadcast meant for listeners near its transmitter is poor for someone far away.
+  function swlBeam(b, tx, home, km, sites) {
+    const code = b.targetCode;
+    const point = SWL_TARGET_POINTS[code] || (sites[code] ? [...swlCountryCentre(code, sites), SWL_COUNTRY_RADIUS_KM] : null);
+    if (b.az < 0) return { db: SWL_ALLROUND_DB, text: 'Its antenna sends in all directions, not in a beam.' };
+    if (b.az !== null) {           // the antenna's real direction is published: use it, not the target area
+      const aside = Math.abs(((b.az - swlBearing(tx, home) + 540) % 360) - 180);
+      const inside = point && swlKm(home, point) <= point[2];
+      const beyond = point && !inside && km > 2.5 * swlKm(tx, point) ? 3 : 0;
+      const aim = `Its antenna points ${swlCompass(b.az)} (${b.az}°)${b.target ? `, for ${b.target}` : ''}`;
+      if (aside <= 25)  return { db: (inside ? 0 : 1) + beyond, text: `${aim}: straight at you.` };
+      if (aside <= 60)  return { db: 4 + beyond, text: `${aim}: a little to one side of you.` };
+      if (aside <= 120) return { db: 10 + beyond, text: `${aim}: across your direction.` };
+      return { db: 8 + beyond, text: `${aim}: away from you (you are off the back of the beam).` };
+    }
+    if (!point) return { db: 3, text: code === 'Glo' ? 'It is not beamed in any one direction.' : 'Where it is beamed is not known.' };
+    if (swlKm(home, point) <= point[2]) return { db: 0, text: `It is beamed to your part of the world (${b.target}).` };
+    const toTarget = swlKm(tx, point);
+    if (toTarget < 300 || code === b.txCountry) {
+      return { db: km > 2000 ? 9 : 4, text: `It is a service for listeners in ${b.target}, not beamed abroad.` };
+    }
+    const off = Math.abs(((swlBearing(tx, point) - swlBearing(tx, home) + 540) % 360) - 180);
+    const far = km > 2.5 * toTarget ? 3 : 0;
+    if (off <= 25)  return { db: 1 + far, text: `It is beamed to ${b.target}, which is in your direction.` };
+    if (off <= 60)  return { db: 4 + far, text: `It is beamed to ${b.target}, a little to one side of you.` };
+    if (off <= 120) return { db: 10 + far, text: `It is beamed to ${b.target}, across your direction.` };
+    return { db: 6 + far, text: `It is beamed to ${b.target}, away from you (you are off the back of the beam).` };
+  }
+
+  // The estimate for broadcast b heard at `home` ([lat, lon]) at time `ms`: { score: 0..10, why } or
+  // null when the transmitter's position is not known.
+  function swlChance(b, home, ms, solar, sites) {
+    const tx = b.tx;
+    if (!tx) return null;
+    const km = swlKm(tx, home), mhz = b.khz / 1000;
+    const kmText = `${Math.round(km).toLocaleString()} km (${Math.round(km / 1.609344).toLocaleString()} miles)`;
+    const done = (score, lines) => {
+      const s = Math.round(swlClamp(score, 0, 10));
+      return { score: s, why: [`Chance of hearing it: about ${s} out of 10.`, ...lines,
+        b.kw > 0 ? 'Assumes an ordinary receiver. An estimate, not a measurement.'
+          : 'Assumes a typical broadcast transmitter (its power is not published) and an ordinary receiver. An estimate, not a measurement.'].join('\n') };
+    };
+    const midSun = sunSine(...swlPointAlong(tx, home, 0.5), ms);
+    const light = swlClamp((midSun + 0.1) / 0.3, 0, 1);            // 0 = night, 1 = full daylight, in between at dawn and dusk
+    const dayText = light >= 0.99 ? 'in daylight' : light <= 0.01 ? 'in darkness' : 'at dawn or dusk';
+    if (km <= SWL_GROUND_KM) return done(9, [`The transmitter is only ${kmText} away: near enough to hear directly.`]);
+    if (mhz < 0.15) {            // long-wave time signals: steady ground wave, a little better at night
+      const base = km < 800 ? 8 : km < 1500 ? 6 : km < 2500 ? 3 : km < 3500 ? 1 : 0;
+      return done(base + (light < 0.5 && base ? 1 : 0), [`Path: ${kmText}, ${dayText}.`, 'Very low frequencies travel along the ground, further than medium wave but not round the world.']);
+    }
+    if (mhz < 1.8) {             // medium and long wave: ground wave by day, sky wave at night
+      const day = km < 100 ? 8 : km < 250 ? 5 : km < 500 ? 2 : 0;
+      const night = km < 500 ? 9 : km < 1200 ? 7 : km < 2000 ? 5 : km < 3000 ? 3 : km < 4500 ? 1 : 0;
+      return done(night * (1 - light) + day * light, [`Path: ${kmText}, ${dayText}.`,
+        'Medium and long wave reach a few hundred km by day and far further after dark, when the signal comes back down from the sky.']);
+    }
+    const hops = Math.max(1, Math.ceil(km / SWL_HOP_MAX_KM));
+    const mFactor = Math.min(SWL_M_MAX, Math.sqrt(1 + (km / hops / 2 / SWL_LAYER_KM) ** 2));
+    const foDay = SWL_FO_DAY_MIN + SWL_FO_PER_SSN * solar.ssn, foNight = Math.max(SWL_FO_NIGHT_MIN, foDay * SWL_FO_NIGHT_PART);
+    const absorbPerHop = SWL_ABSORB * (1 + solar.sfi / 200) * (solar.flare === 'X' ? 4 : solar.flare === 'M' ? 2 : 1) / (mhz + 0.5) ** 2;
+    let muf = Infinity, absorbDb = 0, highLat = false, sunlit = 0;
+    for (let i = 0; i < hops; i++) {
+      const p = swlPointAlong(tx, home, (i + 0.5) / hops);
+      const sun = sunSine(p[0], p[1], ms);
+      muf = Math.min(muf, (foNight + (foDay - foNight) * swlClamp((sun + 0.1) / 0.3, 0, 1)) * mFactor);
+      absorbDb += swlClamp(sun / 0.5, 0, 1) * absorbPerHop;
+      if (sun > 0) sunlit++;
+      if (Math.abs(p[0]) > SWL_HIGH_LAT) highLat = true;
+    }
+    const ratio = mhz / muf;
+    const mufDb = ratio <= 0.85 ? 0 : ratio <= 1 ? (ratio - 0.85) / 0.15 * 6 : ratio <= 1.3 ? 6 + (ratio - 1) / 0.3 * 34 : 60;
+    const stormDb = solar.kp >= 5 ? (highLat ? 12 : 4) : solar.kp >= 4 && highLat ? 4 : 0;
+    const noiseDb = mhz < 3 ? 8 : mhz < 7 ? 4 : 0;               // static is louder on the low bands
+    const spreadDb = 20 * Math.log10(Math.max(km, 500) / SWL_REF_KM);
+    const beam = swlBeam(b, tx, home, km, sites);
+    const powerDb = b.kw > 0 ? 10 * Math.log10(b.kw / SWL_TYPICAL_KW) : 0;      // stronger than typical = less loss
+    const lossDb = spreadDb + (hops - 1) * SWL_HOP_LOSS_DB + absorbDb + mufDb + stormDb + noiseDb + beam.db - powerDb;
+    const lines = [`Path: ${kmText}, ${hops === 1 ? 'one hop' : `${hops} hops`} off the ionosphere, ${sunlit === 0 ? 'all in darkness' : sunlit === hops ? 'all in daylight' : 'part in daylight'}.`];
+    const mufText = `about ${muf.toFixed(0)} MHz`;
+    lines.push(ratio > 1.3 ? `${mhz.toFixed(2)} MHz is well above the highest frequency this path can carry now (${mufText}): the signal goes out into space.`
+      : ratio > 1 ? `${mhz.toFixed(2)} MHz is a little above the highest frequency this path can carry now (${mufText}): unlikely.`
+      : ratio > 0.85 ? `${mhz.toFixed(2)} MHz is close to the highest frequency this path can carry now (${mufText}): it may fade in and out.`
+      : `${mhz.toFixed(2)} MHz is below the highest frequency this path can carry now (${mufText}): good.`);
+    if (absorbDb >= 20) lines.push(`Daylight on the path soaks up most of a signal this low in frequency${solar.flare ? ' (more than usual: a solar flare is in progress)' : ''}.`);
+    else if (absorbDb >= 8) lines.push('Daylight on the path weakens the signal.');
+    if (stormDb) lines.push(`The geomagnetic field is disturbed (Kp ${solar.kp})${highLat ? ', and this path runs through high latitudes' : ''}.`);
+    lines.push(beam.text);
+    if (b.kw > 0) lines.push(`Transmitter power: ${b.kw} kW${b.kw >= 250 ? ' (a strong one)' : b.kw <= 20 ? ' (a weak one)' : ''}.`);
+    if (!solar.known) lines.push('The solar numbers are not available, so average conditions were assumed.');
+    return done(SWL_REF_SCORE - lossDb / SWL_DB_PER_POINT, lines);
+  }
+  function swlStarsHtml(chance, missing) {
+    if (!chance) return `<span title="${esc(missing)}">—</span>`;
+    return `<span class="swl-stars" title="${esc(chance.why)}" aria-label="${chance.score} out of 10"><span class="swl-stars-on" style="width:${chance.score * 10}%">★★★★★</span>★★★★★</span>`;
+  }
+
+  let swlData = null;             // the server's answer: { health, siteName, siteUrl, languages, countries, rows }
+  let swlList = [];               // one object per broadcast, built once per answer (swlBuild)
+  let swlAsked = false, swlLoading = false, swlLoadError = '';
+  const swlSortState = { col: null, dir: 'asc' };
+
+  function swlBuild() {
+    const langs = swlData.languages || {}, countries = {};
+    for (const [code, name] of Object.entries(swlData.countries || {})) countries[code] = SWL_SHORT_COUNTRIES[name] || name;
+    swlData.countries = countries;
+    swlList = (swlData.rows || []).map(r => {
+      const [khz, start, end, mask, note, onlyDate, from, to, itu, station, lang, target, site, unsure] = r;
+      const langCodes = String(lang || '').split(',').map(s => s.trim()).filter(Boolean);
+      const relay = String(site || '').startsWith('/') ? site.slice(1).split('-')[0] : '';
+      const home = countries[itu] || itu || '';
+      const sites = swlData.sites || {};
+      return { khz, start, end, mask, onlyDate, from, to, unsure: !!unsure, station, itu, targetCode: target,
+        tx: swlSiteOf(itu, site, sites), txCountry: relay || itu,
+        mb: swlBand(khz), country: home, langCodes, language: langCodes.map(c => langs[c] || c).join(', '),
+        target: swlTargetName(target, countries), site: relay && relay !== itu ? `${countries[relay] || relay} (relay)` : home,
+        days: swlDaysText(mask, note, onlyDate, from, to), link: swlStationLink(station), kw: -1, az: null, txName: '' };
+    });
+    // Power, antenna direction and site name from the power schedule, where it lists the broadcast
+    const byKhz = new Map();
+    for (const p of (swlData.power && swlData.power.rows) || []) { if (!byKhz.has(p[0])) byKhz.set(p[0], []); byKhz.get(p[0]).push(p); }
+    for (const b of swlList) {
+      const p = swlPowerFor(b, byKhz);
+      if (!p) continue;
+      b.kw = p[3]; b.az = p[4]; b.txName = p[5];
+      if (!b.tx && p[6] !== null) b.tx = [p[6], p[7]];
+    }
+    const tally = new Map();       // station -> [frequencies listed, of which in or near a broadcast band, sends time signals or music]
+    for (const b of swlList) {
+      const s = tally.get(b.station) || [0, 0, false];
+      s[0]++;
+      if (swlNearBroadcastBand(b.khz)) s[1]++;
+      if (b.langCodes.some(c => SWL_ALWAYS_BROADCAST.has(c))) s[2] = true;
+      tally.set(b.station, s);
+    }
+    for (const b of swlList) { const s = tally.get(b.station); b.utility = !s[2] && s[1] / s[0] < SWL_BROADCAST_SHARE; }
+    // Language and target choices come from the schedule itself
+    const count = new Map(), targets = new Map();
+    for (const b of swlList) {
+      for (const c of b.langCodes) count.set(c, (count.get(c) || 0) + 1);
+      if (b.target) targets.set(b.target, (targets.get(b.target) || 0) + 1);
+    }
+    const langSel = document.getElementById('swlFilterLang'), wanted = langSel.value || loadSwlLang();
+    langSel.innerHTML = '<option value="">All Languages</option>' + [...count.keys()]
+      .sort((a, b) => (langs[a] || a).localeCompare(langs[b] || b))
+      .map(c => `<option value="${esc(c)}">${esc(langs[c] || c)} (${count.get(c)})</option>`).join('');
+    langSel.value = count.has(wanted) ? wanted : '';
+    const tgtSel = document.getElementById('swlFilterTarget'), tgtWanted = tgtSel.value;
+    tgtSel.innerHTML = '<option value="">Anywhere</option>' + `<option value="${SWL_TARGET_NA}">North America (any part)</option>` +
+      [...targets.keys()].sort((a, b) => a.localeCompare(b)).map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+    tgtSel.value = tgtWanted === SWL_TARGET_NA || targets.has(tgtWanted) ? tgtWanted : '';
+  }
+
+  async function loadSwl() {
+    if (swlLoading) return;
+    swlAsked = true; swlLoading = true;
+    try {
+      swlData = await getJson('/api/swl');
+      swlLoadError = '';
+      swlBuild();
+    } catch (e) { swlLoadError = plainError(e); }
+    swlLoading = false;
+    if (currentTab === 'swl') renderSwlTab();
+  }
+  // The server loaded a newer schedule (or a retry worked): fetch it again if this page uses it
+  function noteSwlStatus() { if (swlAsked) loadSwl(); }
+
+  // Is broadcast b scheduled on the UTC day of `date`?
+  function swlRunsOn(b, date) {
+    if (!(b.mask & (1 << ((date.getUTCDay() + 6) % 7)))) return false;
+    const mmdd = String(date.getUTCMonth() + 1).padStart(2, '0') + String(date.getUTCDate()).padStart(2, '0');
+    if (b.onlyDate) return b.onlyDate === mmdd;
+    if (b.from && b.to) return b.from <= b.to ? (mmdd >= b.from && mmdd <= b.to) : (mmdd >= b.from || mmdd <= b.to);
+    return true;
+  }
+  // Where broadcast b stands now: { on, left } while on the air (minutes left), { startsIn } when it
+  // starts later today or within the next hour past midnight, { ended: true } when it was earlier
+  // today, or null when it is not scheduled today at all.
+  function swlState(b, now) {
+    const m = now.getUTCHours() * 60 + now.getUTCMinutes();
+    const yesterday = new Date(now.getTime() - 86400000), tomorrow = new Date(now.getTime() + 86400000);
+    const today = swlRunsOn(b, now);
+    if (b.start === b.end) return today ? { on: true, left: SWL_DAY_MIN - m, allDay: true } : null;
+    if (b.start < b.end) {
+      if (today && m >= b.start && m < b.end) return { on: true, left: b.end - m };
+    } else {
+      if (today && m >= b.start) return { on: true, left: SWL_DAY_MIN - m + b.end };
+      if (m < b.end && swlRunsOn(b, yesterday)) return { on: true, left: b.end - m };
+    }
+    if (today && b.start > m) return { startsIn: b.start - m };
+    if (b.start + SWL_DAY_MIN - m <= SWL_SOON_MIN && swlRunsOn(b, tomorrow)) return { startsIn: b.start + SWL_DAY_MIN - m };
+    return today ? { ended: true } : null;
+  }
+
+  function swlLocalTimes(b, now) {
+    const at = min => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, min))
+      .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return `Your local time: ${at(b.start)} – ${at(b.end)}`;
+  }
+
+  function swlPowerTip(b) {
+    if (!(b.kw > 0)) return 'Power is not published for this broadcast (it is not in the HFCC schedule, which covers the international broadcasters).';
+    const aim = b.az < 0 ? 'antenna sending in all directions' : `antenna pointing ${swlCompass(b.az)} (${b.az}°)`;
+    return `${b.kw} kW${b.txName ? ` from ${b.txName}` : ''}, ${aim}. Source: HFCC schedule.`;
+  }
+  function swlPowerSourceHtml() {
+    const h = (swlData && swlData.health) || {}, p = (swlData && swlData.power) || {};
+    const site = safeUrl(p.siteUrl) ? `<a href="${esc(safeUrl(p.siteUrl))}" target="_blank" rel="noopener noreferrer">${esc(p.siteName)}</a>` : 'HFCC public schedule';
+    if (h.powerError && !(p.rows || []).length) return ` <span class="contest-src-bad">Transmitter power could not be loaded (${esc(h.powerError)}), so every station is rated as a typical one.</span>`;
+    return ` Power and antenna direction: ${site}${h.powerError ? ` <span class="contest-src-bad">(not updated — ${esc(h.powerError)})</span>` : ''}; a station it does not list shows —.`;
+  }
+  function swlSourceHtml(shown, cut) {
+    const h = (swlData && swlData.health) || {};
+    const site = swlData && safeUrl(swlData.siteUrl)
+      ? `<a href="${esc(safeUrl(swlData.siteUrl))}" target="_blank" rel="noopener noreferrer">${esc(swlData.siteName)}</a>` : 'EiBi shortwave schedules';
+    let state = 'loading…';
+    if (h.status === 'OK') state = `${esc(Number(h.rows).toLocaleString())} broadcasts, season ${esc(h.season)}, loaded ${esc(newsAgeText(h.lastRefresh))}`;
+    else if (h.status === 'STALE' || h.status === 'FAILED') {
+      const kept = h.status === 'STALE' ? ' — using the last copy that loaded' : '';
+      state = `<span class="contest-src-bad">NOT UPDATED — ${esc(h.error || 'unknown error')}${kept}</span>`;
+    }
+    const names = h.codesError ? ' Language and country names could not be loaded, so their codes are shown.' : '';
+    const more = cut ? ` <span class="contest-src-bad">Showing the first ${shown.toLocaleString()} — use the filters to narrow the list.</span>` : '';
+    return `Schedule: ${site} — ${state}.${names} Times are UTC. This is the published schedule, not a promise: stations change plans, and conditions decide what you can hear.${more}`;
+  }
+
+  function renderSwlTab() {
+    if (!swlAsked) loadSwl();
+    const body = document.getElementById('swlBody'), countEl = document.getElementById('swlCount');
+    const health = (swlData && swlData.health) || {};
+    if (!swlList.length) {
+      const why = swlLoadError ? swlLoadError
+        : health.status === 'FAILED' ? `The shortwave schedule could not be loaded — ${health.error || 'the site could not be reached'}. Spot On keeps trying; it will appear here by itself.`
+        : 'Loading the shortwave schedule…';
+      body.textContent = ''; body.appendChild(emptyStateRow(12, why));
+      countEl.textContent = '';
+      document.getElementById('swlSource').innerHTML = swlData ? swlSourceHtml(0, false) : '';
+      return;
+    }
+    const when = document.getElementById('swlFilterWhen').value;
+    const band = document.getElementById('swlFilterBand').value;
+    const lang = document.getElementById('swlFilterLang').value;
+    const target = document.getElementById('swlFilterTarget').value;
+    const text = document.getElementById('swlFilterText').value.trim().toLowerCase();
+    const hideUtility = document.getElementById('swlHideUtility').checked;
+    const now = new Date();
+    const homeAt = gridToLatLon(loadHomeStation().grid), home = homeAt ? [homeAt.lat, homeAt.lon] : null;
+    const solar = swlSolar(), sites = swlData.sites || {};
+    const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const noChance = !home ? 'Set your Home Grid Square in Configure to see how likely you are to hear each station.'
+      : 'The schedule does not say where this transmitter is, so no estimate can be made.';
+    const inView = [];
+    for (const b of swlList) {
+      const st = swlState(b, now);
+      if (!st) continue;
+      if (when === 'now' && !st.on) continue;
+      if (when === 'soon' && !st.on && !(st.startsIn <= SWL_SOON_MIN)) continue;
+      inView.push([b, st]);
+    }
+    const rows = [];
+    for (const [b, st] of inView) {
+      if (hideUtility && b.utility) continue;
+      if (band !== '' && String(b.mb) !== band) continue;
+      if (lang && !b.langCodes.includes(lang)) continue;
+      if (target && (target === SWL_TARGET_NA ? !SWL_NORTH_AMERICA.has(b.targetCode) : b.target !== target)) continue;
+      if (text && !`${b.khz} ${b.station} ${b.country} ${b.language} ${b.target} ${b.site}`.toLowerCase().includes(text)) continue;
+      // "left" orders the Status column: on the air first (least time left first), then by time to start, then ended
+      const left = st.on ? st.left : st.ended ? 3 * SWL_DAY_MIN : SWL_DAY_MIN + st.startsIn;
+      const status = st.on ? (st.allDay ? 'On now — all day' : `On now — ${swlSpan(st.left)} left`)
+        : st.ended ? 'Earlier today' : `Starts in ${swlSpan(st.startsIn)}`;
+      // Rated for now while it is on the air, otherwise for the moment it starts
+      const chance = home ? swlChance(b, home, st.on ? now.getTime() : st.ended ? dayStart + b.start * 60000 : now.getTime() + st.startsIn * 60000, solar, sites) : null;
+      rows.push({ ...b, left, status, chance: chance ? chance.score : -1, chanceInfo: chance, cls: st.on ? 'swl-on' : st.ended ? 'swl-later' : st.startsIn <= SWL_SOON_MIN ? 'swl-soon' : 'swl-later' });
+    }
+    // The Chance column's first click puts the best first (the arrow then shows "ascending": most likely on top)
+    const sorted = swlSortState.col === 'chance' ? rows.sort((a, b) => (b.chance - a.chance) * (swlSortState.dir === 'asc' ? 1 : -1) || a.khz - b.khz)
+      : swlSortState.col ? genericSort(rows, swlSortState) : rows.sort((a, b) => a.khz - b.khz || a.start - b.start);
+    const shown = sorted.slice(0, SWL_MAX_ROWS);
+    const what = when === 'now' ? 'on the air now' : when === 'soon' ? 'on now or starting soon' : 'today';
+    countEl.textContent = rows.length === inView.length ? `${rows.length.toLocaleString()} ${what}` : `${rows.length.toLocaleString()} of ${inView.length.toLocaleString()} ${what}`;
+    if (!shown.length) {
+      body.textContent = '';
+      body.appendChild(emptyStateRow(12, inView.length ? `No broadcasts match the filters. Press Clear to see all ${inView.length.toLocaleString()} ${what}.` : `No broadcasts are listed ${what}.`));
+    } else {
+      body.innerHTML = shown.map(b => `<tr>
+        <td class="swl-freq">${esc(b.khz)}</td>
+        <td class="swl-wide">${esc(swlBandLabel(b.mb))}</td>
+        <td class="time" title="${esc(swlLocalTimes(b, now))}">${b.start === b.end ? 'All day' : `${swlClock(b.start)}–${swlClock(b.end)}`}</td>
+        <td class="${b.cls}" title="${esc(b.status)}">${esc(b.status)}</td>
+        <td>${swlStarsHtml(b.chanceInfo, noChance)}</td>
+        <td class="swl-station"><a class="park-site-link" href="${esc(safeUrl(b.link.url))}" target="_blank" rel="noopener noreferrer" title="${esc(b.station)} — ${b.link.known ? 'opens the station\'s web site' : 'searches the web for this station (Spot On has no web address for it)'}">${esc(b.station)}</a></td>
+        <td title="${esc(swlPowerTip(b))}">${b.kw > 0 ? `${esc(b.kw)} kW` : '—'}</td>
+        <td title="${esc(b.country)}">${esc(b.country) || '—'}</td>
+        <td title="${esc(b.language)}">${esc(b.language) || '—'}</td>
+        <td title="${esc(b.target)}">${esc(b.target) || '—'}</td>
+        <td class="swl-wide" title="${esc(b.site)}">${esc(b.site) || '—'}</td>
+        <td class="swl-wide" title="${esc(b.days)}${b.unsure ? ' — the schedule does not say exactly which days' : ''}">${esc(b.days)}</td>
+      </tr>`).join('');
+    }
+    document.getElementById('swlSource').innerHTML = swlSourceHtml(shown.length, sorted.length > shown.length) + swlPowerSourceHtml() +
+      (home ? ' The stars are a rule-of-thumb estimate of your chance of hearing each station from your Home Grid; hover over them to see what it is based on.'
+            : ' <span class="contest-src-bad">Set your Home Grid Square in Configure to see how likely you are to hear each station.</span>');
+  }
+
+  const handleSwlHeader = makeSortHandler(swlSortState,
+    () => updateTabSortIndicators('swlTable', 'data-wcol', swlSortState), renderSwlTab, 'data-wcol');
+  document.querySelectorAll('#swlTable th[data-wcol]').forEach(th =>
+    th.addEventListener('click', () => handleSwlHeader(th.dataset.wcol)));
+  ['swlFilterWhen', 'swlFilterBand', 'swlFilterTarget', 'swlHideUtility'].forEach(id => document.getElementById(id).addEventListener('change', renderSwlTab));
+  document.getElementById('swlFilterLang').addEventListener('change', () => {
+    const v = document.getElementById('swlFilterLang').value;
+    if (v) localStorage.setItem(KEY_SWL_LANG, v); else localStorage.removeItem(KEY_SWL_LANG);
+    renderSwlTab();
+  });
+  document.getElementById('swlFilterText').addEventListener('input', renderSwlTab);
+  document.getElementById('swlBtnClear').addEventListener('click', () => {
+    ['swlFilterBand', 'swlFilterLang', 'swlFilterTarget', 'swlFilterText'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('swlFilterWhen').value = 'now';
+    document.getElementById('swlHideUtility').checked = true;
+    localStorage.removeItem(KEY_SWL_LANG);
+    renderSwlTab();
+  });
+  setInterval(() => { if (currentTab === 'swl') renderSwlTab(); }, 60000);
+
   let skccData = { health: { status: 'LOADING' }, siteName: '', siteUrl: '', skedUrl: '', k3yUrl: '', eventUrls: {} };
   let skccShowK3y = false;                       // the Show K3Y chart button, outside the season
   const skccSortStates = { Air: { col: null, dir: 'asc' }, K3y: { col: null, dir: 'asc' } };
@@ -8043,7 +8677,7 @@
   loadInitialSpecialEvents();
 
   // Apply resizable columns to all spot tables
-  ['spotsTable', 'potaTable', 'rbnTable', 'coloniesTable', 'fdTable', 'seTable', 'searchTable',
+  ['spotsTable', 'potaTable', 'swlTable', 'rbnTable', 'coloniesTable', 'fdTable', 'seTable', 'searchTable',
    'netsActiveTable', 'netsUpcomingTable', 'netsFavTable', 'netsHealthTable'].forEach(id => {
     makeColsResizable(document.getElementById(id));
   });

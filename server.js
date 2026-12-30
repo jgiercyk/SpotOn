@@ -8,6 +8,7 @@ const path   = require('path');
 const fs     = require('fs');
 const os     = require('os');
 const crypto = require('crypto');
+const zlib   = require('zlib');
 const { execFile } = require('child_process');
 const express = require('express');
 const { WebSocketServer, WebSocket } = require('ws');
@@ -218,6 +219,55 @@ const SKCC_NUMBER_RE          = /^\d{1,6}[CTS]?$/;                    // 1234, 1
 const SKCC_FORMER_CALL_RE     = /\/(SK|EX)$/;    // roster marks for calls no longer held by that member
 const SKCC_FIELD_MAX_CHARS    = 40;
 const SKCC_EVENT_CALL_RE      = /^K3Y\//;        // K3Y/4 is the event station, not a member's own call
+
+// Shortwave broadcast schedules: the EiBi lists by Eike Bierwirth (eibispace.de). Its conditions of
+// use (README.TXT, read 2026-12-30): "free of cost, and any person is absolutely free to download,
+// use, copy, or distribute these files or to use them within third-party software". The site has
+// no robots.txt. It is one person's hobby site, so be a light user: the schedule is fetched only
+// once the Shortwave tab has been opened, and then once a day.
+const SWL_SITE_NAME           = 'EiBi shortwave schedules by Eike Bierwirth';
+const SWL_SITE_URL            = 'http://www.eibispace.de/';
+const SWL_DATA_URL            = 'http://www.eibispace.de/dx/';   // + sked-b26.csv (the season's schedule) and README.TXT (its codes)
+const SWL_CODES_FILE          = 'README.TXT';
+const SWL_ENCODING            = 'latin1';       // the files are ISO-8859-1, not UTF-8
+const SWL_POLL_MS             = DAY_MS;
+const SWL_MIN_ROWS            = 1000;           // fewer readable broadcasts than this is not the schedule
+const SWL_FIELDS              = 11;             // entries in each line of the schedule
+const SWL_HEADER_RE           = /^kHz:/i;       // the schedule's first line names its columns
+const SWL_FREQ_MIN_KHZ        = 10;
+const SWL_FREQ_MAX_KHZ        = 30000;
+const SWL_TIME_RE             = /^([01]\d|2[0-4])([0-5]\d)-([01]\d|2[0-4])([0-5]\d)$/;   // 1300-1400, UTC
+const SWL_TEXT_MAX_CHARS      = 60;
+const SWL_INACTIVE            = 8;              // persistence codes (entry 9 of a line), see README.TXT
+const SWL_WINTER_ONLY         = 4;
+const SWL_SUMMER_ONLY         = 5;
+const SWL_UTILITY_FROM        = 90;
+const SWL_SKIP_LANGUAGES      = new Set(['-HF', '-TY', '-EC']);   // aircraft data, teletype, empty carriers: nothing to listen to
+const SWL_SKIP_DAYS_RE        = /^(alt|harm|imod)$/;              // spare frequencies and spurious signals, not broadcasts
+const SWL_DAY_NAMES           = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+const SWL_DAY_WORDS           = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const SWL_MONTH_NAMES       = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const SWL_ALL_DAYS            = 127;            // bit 0 = Monday ... bit 6 = Sunday
+const SWL_MIN_LANGUAGES       = 50;             // fewer than these in README.TXT means its layout changed
+const SWL_MIN_COUNTRIES       = 100;
+// A transmitter site's position as README.TXT writes it: 34N32-69E20, 38N48'39"-76W52'01"
+const SWL_SITE_COORD_RE       = /(\d{1,2})([NS])(\d{2})?(?:'(\d{2})["']?)?\s*-\s*(\d{1,3})([EW])(\d{2})?(?:'(\d{2})["']?)?/;
+const SWL_SITE_CODE_RE        = /^([A-Za-z0-9]{1,3})-(?=\S)/;   // "k-Kabul": site k of that country; no code = the country's main site
+// Transmitter power: the HFCC's public season file (the co-ordination schedule the broadcasters file
+// with each other). The page is titled "Public Data Files" and publishes no terms of use and no
+// robots.txt (read 2026-12-30), so: one zip a day, and only once the Shortwave tab has been opened.
+const SWL_POWER_SITE_NAME     = 'HFCC public schedule';
+const SWL_POWER_SITE_URL      = 'https://new.hfcc.org/data/';
+const SWL_POWER_DATA_URL      = 'https://new.hfcc.org/data/';   // + b26/b26allx2.zip
+const SWL_POWER_SCHEDULE_RE   = /all00\.txt$/i;                 // the schedule inside the zip (B26all00.TXT)
+const SWL_POWER_SITES_FILE    = 'site.txt';
+const SWL_POWER_MIN_ROWS      = 300;            // fewer readable broadcasts than this is not the schedule
+const SWL_POWER_MAX_KW        = 2000;
+const SWL_POWER_COLUMNS       = ['FREQ', 'STRT', 'STOP', 'LOC', 'POWR', 'AZIMUTH', 'ANT', 'FDATE', 'TDATE'];   // the ones read
+const SWL_POWER_ALLROUND_ANT  = [920, 989];     // antenna codes of all-round (not beamed) antennas, see antenna.txt
+const SWL_POWER_SITE_RE       = /^(\S{1,3})\s+(\S.*?)\s+[A-Z0-9]{1,3}\s+(\d{2})([NS])(\d{2})\s+(\d{3})([EW])(\d{2})\s*$/;   // "BCQ Monticello, ME   USA 46N20 067W50"
+const ZIP_MAX_ENTRY_BYTES     = 20 * 1024 * 1024;
+const ZIP_MAX_ENTRIES         = 50;
 
 // PSK Reporter live feed (mqtt.pskreporter.info, run by Tom Fanning M0LTE with PSK Reporter's
 // permission): every reception report as an MQTT message. Its terms of use (read 2026-12-29):
@@ -1073,7 +1123,8 @@ const plainHttpError = (message, code) => Object.assign(new Error(message), { co
 // GET a URL as text. Bounded on every axis: time, redirect hops and response size, so a
 // misbehaving site cannot hang a poll, loop forever or exhaust memory. Rejects with a plain
 // sentence (plainNetError), also when the site answers with an error page (status 400 and up).
-function httpGet(url, extraHeaders = {}, redirectsLeft = HTTP_MAX_REDIRECTS) {
+// `encoding` is how the reply's bytes are read as text: utf8 unless the site is known to use another
+function httpGet(url, extraHeaders = {}, redirectsLeft = HTTP_MAX_REDIRECTS, encoding = 'utf8') {
   return new Promise((resolve, rejectRaw) => {
     const reject = e => rejectRaw(new Error(plainNetError(e)));
     let target;
@@ -1091,7 +1142,7 @@ function httpGet(url, extraHeaders = {}, redirectsLeft = HTTP_MAX_REDIRECTS) {
         // location may be relative; a malformed one used to throw here and kill the server
         try { next = new URL(res.headers.location, target).toString(); }
         catch (_) { return reject(new Error('The site sent the request to an address that is not valid')); }
-        return httpGet(next, extraHeaders, redirectsLeft - 1).then(resolve, rejectRaw);
+        return httpGet(next, extraHeaders, redirectsLeft - 1, encoding).then(resolve, rejectRaw);
       }
       if (res.statusCode >= 400) {
         res.resume();
@@ -1104,7 +1155,7 @@ function httpGet(url, extraHeaders = {}, redirectsLeft = HTTP_MAX_REDIRECTS) {
         if (size > HTTP_MAX_BYTES) { req.destroy(new Error('The site sent far more data than expected')); return; }
         chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
       });
-      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      res.on('end', () => resolve(Buffer.concat(chunks).toString(encoding)));
       res.on('error', reject);
     });
     req.on('error', reject);
@@ -3968,6 +4019,308 @@ async function pollSkccRoster() {
 function startSkccPolling() {
   keepFetching('skcc', pollSkccRoster, SKCC_ROSTER_POLL_MS, () => !!skccHealth.error);
 }
+
+// --- Shortwave broadcast schedules (EiBi) ---
+// Loaded the first time a browser opens the Shortwave tab (GET /api/swl), then once a day while the
+// server runs. The whole schedule (about 8,000 broadcasts) goes to the browser, which works out
+// what is on the air now from its own clock. Terms of use: see the SWL_ constants.
+
+let swlRows = [];              // see parseSwlSchedule
+let swlCodes = { languages: {}, countries: {}, sites: {} };
+let swlPowerRows = [];         // see parseHfccSchedule
+let swlSeasonLoaded = null;    // the season of the schedule in swlRows
+let swlFirstLoad = null;      // Promise of the first fetch, once the tab has been opened
+const swlHealth = { name: SWL_SITE_NAME, status: 'IDLE', lastRefresh: 0, rows: 0, season: '', error: null, codesError: null, powerRows: 0, powerError: null };
+
+// The broadcasting season at a moment: A (summer) from the last Sunday of March to the last Sunday
+// of October, 0100 UTC; B (winter) the rest. January to March belongs to the B season of the year before.
+function swlSeason(nowMs) {
+  const d = new Date(nowMs), y = d.getUTCFullYear();
+  const lastSunday = month => { const day = new Date(Date.UTC(y, month + 1, 0, 1)); day.setUTCDate(day.getUTCDate() - day.getUTCDay()); return day.getTime(); };
+  const summer = nowMs >= lastSunday(2) && nowMs < lastSunday(9);
+  const year = summer || nowMs >= lastSunday(9) ? y : y - 1;
+  return { letter: summer ? 'a' : 'b', year };
+}
+function swlSeasonBefore(s) { return s.letter === 'a' ? { letter: 'b', year: s.year - 1 } : { letter: 'a', year: s.year }; }
+function swlSeasonName(s)   { return `${s.letter}${String(s.year % 100).padStart(2, '0')}`; }
+
+// The Days entry of a line -> { mask, note, date, unsure } or null for a line that is not a broadcast.
+// mask: bit 0 = Monday ... bit 6 = Sunday. date: 'MMDD' when it is on one date only. unsure: the days
+// cannot be worked out from the entry (first Saturday of the month, Ramadan, irregular...).
+function parseSwlDays(text) {
+  const t = String(text || '').trim();
+  const all = { mask: SWL_ALL_DAYS, note: '', date: '', unsure: false };
+  if (!t) return all;
+  if (SWL_SKIP_DAYS_RE.test(t)) return null;
+  if (/^[1-7]+$/.test(t)) return { ...all, mask: [...t].reduce((m, c) => m | (1 << (Number(c) - 1)), 0) };
+  const range = t.match(/^(Mo|Tu|We|Th|Fr|Sa|Su)-(Mo|Tu|We|Th|Fr|Sa|Su)$/);
+  if (range) {
+    let mask = 0;
+    for (let i = SWL_DAY_NAMES.indexOf(range[1]); ; i = (i + 1) % 7) { mask |= 1 << i; if (i === SWL_DAY_NAMES.indexOf(range[2])) break; }
+    return { ...all, mask };
+  }
+  if (/^((Mo|Tu|We|Th|Fr|Sa|Su),?)+$/.test(t)) {
+    return { ...all, mask: t.match(/Mo|Tu|We|Th|Fr|Sa|Su/g).reduce((m, name) => m | (1 << SWL_DAY_NAMES.indexOf(name)), 0) };
+  }
+  const oneDate = t.match(/^(\d{1,2})(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/);
+  if (oneDate && Number(oneDate[1]) >= 1 && Number(oneDate[1]) <= 31) {
+    return { ...all, date: String(SWL_MONTH_NAMES.indexOf(oneDate[2]) + 1).padStart(2, '0') + oneDate[1].padStart(2, '0') };
+  }
+  if (t === 'LSB' || t === 'USB') return { ...all, note: t === 'LSB' ? 'lower sideband' : 'upper sideband' };
+  const words = { irr: 'irregular', tent: 'not confirmed', test: 'test broadcasts', Ram: 'Ramadan only', Haj: 'during the Haj only', Last7: 'last Sunday of the month' };
+  const nth = t.match(/^([1-5])\.(Mo|Tu|We|Th|Fr|Sa|Su)$/);
+  const note = words[t] || (nth ? `${['first', 'second', 'third', 'fourth', 'fifth'][nth[1] - 1]} ${SWL_DAY_WORDS[SWL_DAY_NAMES.indexOf(nth[2])]} of the month` : `some days only (${t.slice(0, 12)})`);
+  return { ...all, note, unsure: true };
+}
+
+// A start or stop date of a part-season line ("1712" = 17 December) -> 'MMDD', or '' when there is none
+function swlDate(text) {
+  const m = String(text || '').trim().match(/^(\d{2})(\d{2})$/);
+  return m && Number(m[1]) >= 1 && Number(m[1]) <= 31 && Number(m[2]) >= 1 && Number(m[2]) <= 12 ? m[2] + m[1] : '';
+}
+
+// Schedule text -> rows, each [kHz, startMin, endMin, dayMask, note, onlyDate, fromDate, toDate,
+// country, station, language, target, site, unsure]. Its own format: one broadcast per line, eleven
+// entries separated by ";", first line naming the columns. Lines that are not broadcasts for this
+// season (inactive, other season, utility stations, spare frequencies) are left out; a line that
+// cannot be read is counted. Throws when the text is not the schedule.
+function parseSwlSchedule(text, seasonLetter) {
+  const lines = String(text).split(/\r?\n/);
+  if (!SWL_HEADER_RE.test(lines[0] || '')) throw new Error('The site sent something that is not the shortwave schedule');
+  const clean = s => String(s || '').trim().slice(0, SWL_TEXT_MAX_CHARS);
+  const otherSeason = seasonLetter === 'a' ? SWL_WINTER_ONLY : SWL_SUMMER_ONLY;
+  const rows = [];
+  let unreadable = 0;
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i].trim()) continue;
+    const f = lines[i].split(';');
+    const khz = Number(f[0]), time = SWL_TIME_RE.exec((f[1] || '').trim()), persistence = Number((f[8] || '').trim());
+    if (f.length !== SWL_FIELDS || !(khz >= SWL_FREQ_MIN_KHZ && khz <= SWL_FREQ_MAX_KHZ) || !time || !clean(f[4]) || !Number.isInteger(persistence)) { unreadable++; continue; }
+    const language = clean(f[5]);
+    if (persistence === SWL_INACTIVE || persistence === otherSeason || persistence >= SWL_UTILITY_FROM || SWL_SKIP_LANGUAGES.has(language)) continue;
+    const days = parseSwlDays(f[2]);
+    if (!days) continue;
+    const start = Number(time[1]) * 60 + Number(time[2]), end = Number(time[3]) * 60 + Number(time[4]);
+    if (start > 1440 || end > 1440) { unreadable++; continue; }
+    rows.push([khz, start % 1440, end % 1440, days.mask, days.note, days.date, swlDate(f[9]), swlDate(f[10]),
+      clean(f[3]), clean(f[4]), language, clean(f[6]), clean(f[7]), days.unsure ? 1 : 0]);
+  }
+  if (rows.length < SWL_MIN_ROWS) throw new Error(`Only ${rows.length} broadcasts could be read from the shortwave schedule (the file may have changed)`);
+  return { rows, unreadable };
+}
+
+// README.TXT -> { languages: { E: 'English' }, countries: { CUB: 'Cuba' }, sites: { AFG: { k: [34.53, 69.33] } } }.
+// Its own format: under the headings "I) Language codes." and "II) Country codes." one code per line,
+// three spaces in; under "IV) Transmitter site codes." one country per block ("   AFG: k-Kabul 34N32-69E20",
+// more sites on the lines below it, eight spaces in). A site's key is its code, or '' for a country's main
+// site; its value is [latitude, longitude]. A site with no position is left out. Throws when the headings
+// or most of the codes are not found (the schedule is still shown, with bare codes).
+function parseSwlCodes(text) {
+  const languages = {}, countries = {}, sites = {};
+  let section = '', siteCountry = '';
+  const noteSite = entry => {
+    const at = SWL_SITE_COORD_RE.exec(entry);
+    if (!at) return;
+    const lat = (Number(at[1]) + Number(at[3] || 0) / 60 + Number(at[4] || 0) / 3600) * (at[2] === 'S' ? -1 : 1);
+    const lon = (Number(at[5]) + Number(at[7] || 0) / 60 + Number(at[8] || 0) / 3600) * (at[6] === 'W' ? -1 : 1);
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return;
+    const code = SWL_SITE_CODE_RE.exec(entry);
+    (sites[siteCountry] = sites[siteCountry] || {})[code ? code[1] : ''] = [Math.round(lat * 100) / 100, Math.round(lon * 100) / 100];
+  };
+  for (const line of String(text).split(/\r?\n/)) {
+    const head = line.match(/^\s+(I|II|III|IV)\)\s+(Language|Country|Target-area|Transmitter)/i);
+    if (head) { section = head[1].toUpperCase(); continue; }
+    if (section === 'I') {
+      const m = line.match(/^ {3}([-A-Za-z0-9]{1,5}) {2,}(\S.*)$/);
+      if (!m) continue;
+      const name = m[2].replace(/\s*\[[a-z-]+\]\s*$/, '').split(':')[0].replace(/\s*\([^)]*(\d|see )[^)]*\)\s*$/, '').trim();
+      if (name) languages[m[1]] = name.slice(0, SWL_TEXT_MAX_CHARS);
+    } else if (section === 'II') {
+      const m = line.match(/^ {3}([A-Z0-9]{1,3})\*? {1,}(\S.*)$/);
+      if (m) countries[m[1]] = m[2].replace(/\s*\*\s*$/, '').trim().slice(0, SWL_TEXT_MAX_CHARS);
+    } else if (section === 'IV') {
+      const first = line.match(/^ {3}([A-Z0-9]{1,3}): {1,3}(\S.*)$/);
+      if (first) { siteCountry = first[1]; noteSite(first[2]); continue; }
+      const more = siteCountry && line.match(/^ {8}(\S.*)$/);
+      if (more) noteSite(more[1]);
+    }
+  }
+  if (Object.keys(languages).length < SWL_MIN_LANGUAGES || Object.keys(countries).length < SWL_MIN_COUNTRIES) {
+    throw new Error('The list of language and country codes could not be read (its layout may have changed)');
+  }
+  return { languages, countries, sites };
+}
+
+// The files inside a zip archive: Map of name -> Buffer. Reads the archive's own list of contents
+// (at its end), then each file it names. Only stored and deflated files, the two kinds every zip
+// program writes. Throws a plain sentence for anything that is not a readable zip.
+function unzipFiles(buf) {
+  const bad = new Error('The site sent something that is not a readable zip file');
+  let end = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { end = i; break; }
+  }
+  if (end < 0) throw bad;
+  const count = buf.readUInt16LE(end + 10);
+  let at = buf.readUInt32LE(end + 16);
+  if (count > ZIP_MAX_ENTRIES) throw bad;
+  const files = new Map();
+  for (let n = 0; n < count; n++) {
+    if (at + 46 > buf.length || buf.readUInt32LE(at) !== 0x02014b50) throw bad;
+    const method = buf.readUInt16LE(at + 10), packed = buf.readUInt32LE(at + 20), size = buf.readUInt32LE(at + 24);
+    const nameLen = buf.readUInt16LE(at + 28), extraLen = buf.readUInt16LE(at + 30), noteLen = buf.readUInt16LE(at + 32);
+    const local = buf.readUInt32LE(at + 42);
+    const name = buf.toString('latin1', at + 46, at + 46 + nameLen);
+    at += 46 + nameLen + extraLen + noteLen;
+    if (size > ZIP_MAX_ENTRY_BYTES || local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) throw bad;
+    const from = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    if (from + packed > buf.length) throw bad;
+    const data = buf.subarray(from, from + packed);
+    if (method === 0) files.set(name, data);
+    else if (method === 8) {
+      try { files.set(name, zlib.inflateRawSync(data, { maxOutputLength: ZIP_MAX_ENTRY_BYTES })); }
+      catch (_) { throw bad; }   // damaged or over-long data: the same plain sentence, the detail adds nothing for the user
+    }
+  }
+  return files;
+}
+
+// HFCC site.txt -> { BCQ: ['Monticello, ME', 46.33, -67.83] }. Its own format: one site per line,
+// code, name, country, latitude and longitude in degrees and minutes ("46N20 067W50").
+function parseHfccSites(text) {
+  const sites = {};
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = line.startsWith(';') ? null : SWL_POWER_SITE_RE.exec(line);
+    if (!m) continue;
+    const lat = (Number(m[3]) + Number(m[5]) / 60) * (m[4] === 'S' ? -1 : 1), lon = (Number(m[6]) + Number(m[8]) / 60) * (m[7] === 'W' ? -1 : 1);
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+    sites[m[1]] = [m[2].slice(0, SWL_TEXT_MAX_CHARS), Math.round(lat * 100) / 100, Math.round(lon * 100) / 100];
+  }
+  return sites;
+}
+
+// HFCC season schedule -> rows, each [kHz, startMin, endMin, kW, bearing, siteName, lat, lon].
+// Its own format: lines of fixed-width columns. The column positions are read from the file's own
+// heading (the line of column names and the ruler of dashes and "+" under it), not assumed.
+// bearing is the antenna's compass direction, or -1 for an all-round antenna. siteName/lat/lon are
+// '' / null when the site is not in the site list. Only broadcasts valid on the day of `nowMs` are
+// kept. Throws when the text is not the schedule.
+function parseHfccSchedule(text, sites, nowMs) {
+  const wrong = new Error('The site sent something that is not the transmitter power schedule');
+  const lines = String(text).split(/\r?\n/);
+  const head = lines.findIndex(l => /^;FREQ\s/.test(l));
+  const ruler = head >= 0 ? lines[head + 1] || '' : '';
+  if (!/^;-+\+/.test(ruler)) throw wrong;
+  const names = lines[head].slice(1).replace('CIRAF ZONES', 'CIRAF').trim().split(/\s+/);
+  const col = {};
+  let from = 0;
+  ruler.split('+').forEach((part, i) => { col[names[i]] = [from, from + part.length]; from += part.length + 1; });
+  if (SWL_POWER_COLUMNS.some(n => !col[n])) throw wrong;
+  const cell = (line, name) => line.slice(col[name][0], col[name][1]).trim();
+  const dayOf = ddmmyy => /^\d{6}$/.test(ddmmyy) ? Date.UTC(2000 + Number(ddmmyy.slice(4)), Number(ddmmyy.slice(2, 4)) - 1, Number(ddmmyy.slice(0, 2))) : NaN;
+  const minutes = hhmm => /^([01]\d|2[0-4])[0-5]\d$/.test(hhmm) ? Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(2)) : NaN;
+  const today = Math.floor(nowMs / DAY_MS) * DAY_MS;
+  const rows = [];
+  let unreadable = 0;
+  for (const line of lines.slice(head + 2)) {
+    if (!line.trim() || line.startsWith(';')) continue;
+    const khz = Number(cell(line, 'FREQ')), start = minutes(cell(line, 'STRT')), end = minutes(cell(line, 'STOP'));
+    const kw = Number(cell(line, 'POWR')), first = dayOf(cell(line, 'FDATE')), last = dayOf(cell(line, 'TDATE'));
+    if (!(khz >= SWL_FREQ_MIN_KHZ && khz <= SWL_FREQ_MAX_KHZ) || !(start <= 1440) || !(end <= 1440) || !(kw > 0 && kw <= SWL_POWER_MAX_KW) || !(first <= last)) { unreadable++; continue; }
+    if (today < first || today > last) continue;
+    const ant = Number(cell(line, 'ANT')), az = cell(line, 'AZIMUTH');
+    const allRound = (ant >= SWL_POWER_ALLROUND_ANT[0] && ant <= SWL_POWER_ALLROUND_ANT[1]) || !/^\d{1,3}$/.test(az) || Number(az) > 360;
+    const site = sites[cell(line, 'LOC')];
+    rows.push([khz, start % 1440, end % 1440, kw, allRound ? -1 : Number(az) % 360, site ? site[0] : '', site ? site[1] : null, site ? site[2] : null]);
+  }
+  if (rows.length < SWL_POWER_MIN_ROWS) throw new Error(`Only ${rows.length} broadcasts could be read from the transmitter power schedule (the file may have changed)`);
+  return { rows, unreadable };
+}
+
+// The season's HFCC file: one zip holding the schedule and its site list
+async function fetchSwlPower(season) {
+  const name = swlSeasonName(season);
+  const zip = Buffer.from(await httpGet(`${SWL_POWER_DATA_URL}${name}/${name}allx2.zip`, {}, HTTP_MAX_REDIRECTS, 'latin1'), 'latin1');
+  const files = unzipFiles(zip);
+  const find = test => { for (const [n, data] of files) if (test(n)) return data.toString('latin1'); return null; };
+  const schedule = find(n => SWL_POWER_SCHEDULE_RE.test(n)), siteList = find(n => n.toLowerCase() === SWL_POWER_SITES_FILE);
+  if (schedule === null) throw new Error('The transmitter power file does not hold a schedule (its contents may have changed)');
+  return parseHfccSchedule(schedule, siteList === null ? {} : parseHfccSites(siteList), Date.now());
+}
+
+function swlPayload() {
+  return { health: { ...swlHealth }, siteName: SWL_SITE_NAME, siteUrl: SWL_SITE_URL, languages: swlCodes.languages, countries: swlCodes.countries, sites: swlCodes.sites, rows: swlRows,
+    power: { siteName: SWL_POWER_SITE_NAME, siteUrl: SWL_POWER_SITE_URL, rows: swlPowerRows } };
+}
+
+// The season's schedule file. Around a season change the new file may not be published yet (404):
+// the season before is then still the right one.
+async function fetchSwlSchedule() {
+  const season = swlSeason(Date.now());
+  const get = s => httpGet(`${SWL_DATA_URL}sked-${swlSeasonName(s)}.csv`, {}, HTTP_MAX_REDIRECTS, SWL_ENCODING);
+  try { return { season, text: await get(season) }; }
+  catch (e) {
+    if (!/\(404/.test(e.message || '')) throw e;
+    const before = swlSeasonBefore(season);
+    return { season: before, text: await get(before) };
+  }
+}
+
+async function pollSwl() {
+  try {
+    const { season, text } = await fetchSwlSchedule();
+    const { rows, unreadable } = parseSwlSchedule(text, season.letter);
+    swlRows = rows;
+    swlSeasonLoaded = season;
+    Object.assign(swlHealth, { status: 'OK', lastRefresh: Date.now(), rows: rows.length, season: swlSeasonName(season).toUpperCase(), error: null });
+    httpLog('Shortwave', `Shortwave schedule loaded: ${rows.length} broadcasts (season ${swlHealth.season})${unreadable ? `, ${unreadable} lines could not be read` : ''}`);
+  } catch (e) {
+    // Keep the last good schedule in use; the tab's source line says it is not fresh
+    const why = e.message || e.code || 'site could not be reached';
+    Object.assign(swlHealth, { status: swlRows.length ? 'STALE' : 'FAILED', error: why });
+    console.error(`[swl] schedule not updated: ${why}`);
+    httpLog('Shortwave', `Shortwave schedule not updated: ${why}`);
+  }
+  if (swlRows.length) {
+    // The code names are a help, not a need: without them the tab shows the bare codes
+    try {
+      swlCodes = parseSwlCodes(await httpGet(SWL_DATA_URL + SWL_CODES_FILE, {}, HTTP_MAX_REDIRECTS, SWL_ENCODING));
+      swlHealth.codesError = null;
+    } catch (e) {
+      swlHealth.codesError = e.message || 'the list of codes could not be loaded';
+      console.error(`[swl] code names not updated: ${swlHealth.codesError}`);
+      httpLog('Shortwave', `Language and country names not updated: ${swlHealth.codesError}`);
+    }
+    // Transmitter power is a help too: without it the tab shows no power and rates every station as typical
+    try {
+      const { rows, unreadable } = await fetchSwlPower(swlSeasonLoaded);
+      swlPowerRows = rows;
+      Object.assign(swlHealth, { powerRows: rows.length, powerError: null });
+      httpLog('Shortwave', `Transmitter power loaded for ${rows.length} broadcasts${unreadable ? `, ${unreadable} lines could not be read` : ''}`);
+    } catch (e) {
+      swlHealth.powerError = e.message || 'the transmitter power file could not be loaded';
+      console.error(`[swl] transmitter power not updated: ${swlHealth.powerError}`);
+      httpLog('Shortwave', `Transmitter power not updated: ${swlHealth.powerError}`);
+    }
+  }
+  broadcast({ type: 'swl_status', data: { health: { ...swlHealth } } });
+}
+
+// Started by the first browser that opens the Shortwave tab; resolves when the first fetch is done
+function ensureSwlLoading() {
+  if (!swlFirstLoad) {
+    swlHealth.status = 'LOADING';
+    swlFirstLoad = new Promise(resolve => {
+      keepFetching('swl', () => pollSwl().then(resolve), SWL_POLL_MS, () => !!swlHealth.error);
+    });
+  }
+  return swlFirstLoad;
+}
+
+app.get('/api/swl', async (_req, res) => {
+  await ensureSwlLoading();
+  res.json(swlPayload());
+});
 
 // --- PSK Reporter live feed (band activity strip) ---
 // PSK Reporter collects what thousands of stations running FT8 and other digital modes are decoding
