@@ -200,7 +200,7 @@ A compact bar between the clock bar and tab bar showing current solar/geomagneti
 
 **Placement:** Inline in the clock bar, between the Local clock and the Search All input. Separated by borders. No separate bar row.
 
-**Display:** `Solar SSN {n} | SFI {n} | A {n} | Kp {n} | X-Ray {class}` — age indicator after X-Ray ("just updated" / "updated 12m ago"; redrawn every minute by the browser, not only when a message arrives).
+**Display:** `Solar SSN {n} | SFI {n} | A {n} | Kp {n} | X-Ray {class}` — nothing else while the data is current. How old the numbers are ("just updated" / "updated 12m ago", `propAgeText`) is mouse-over only: the tooltip of the "Solar" label and the "Current value" line of each number's tooltip. It was once written after X-Ray and was cut off there; do not put it back on the bar. Only a warning (below) is written after X-Ray; it is re-checked every minute.
 
 **Data source:** HamQSL solar XML (`https://www.hamqsl.com/solarxml.php`). Backend polls every 15 minutes (not tied to Connect), starting once the server is listening; after a failed fetch it retries at 1, 2, 5, 10 minutes. Cached data sent to new WS clients on connect. WS message type: `propagation`.
 
@@ -926,7 +926,7 @@ The browser's settings (every localStorage name starting `dxspots_`: sources, ta
 
 **Uninstall.** Stops a running Spot On, removes the program files and shortcuts, then asks whether to remove the settings too (default No; silent uninstall keeps them unless `/REMOVESETTINGS` is given).
 
-**Testing an installer** must never touch the real install or port 3000: install with `/VERYSILENT /DIR=<scratch folder>` and set `SPOTON_PORT` (and `SPOTON_TEST=1`) for the launcher and for the uninstaller — `/stop` stops whichever Spot On answers on the port it is given.
+**Testing an installer** must never touch the real install or port 3000: install with `/VERYSILENT /DIR=<scratch folder>` and set `SPOTON_PORT` (and `SPOTON_TEST=1`) for the launcher and for the uninstaller — `/stop` stops whichever Spot On answers on the port it is given. A test install also writes the real shortcuts: add `/MERGETASKS="!desktopicon"` so it does not replace and then (on uninstall) delete a "Spot On" icon on the desktop, and remember the Start Menu group "Spot On" and the uninstall entry are shared with a real install on the same PC — after the test uninstall, check that the owner's own shortcuts are still there.
 
 ---
 
@@ -1064,9 +1064,11 @@ Both are standard RSS 2.0 (WordPress) and share one reader, `parseNewsFeed()`. O
 
 Scores are recomputed every time the list is sent, so age is always current. Each article carries `why`, the plain-text breakdown, shown as the tooltip on its score — the ranking is never a black box. A re-issued post ("… (Version 2.0)") replaces its earlier editions.
 
-**Tab UI:** filter bar (Source, Search, Clear, Refresh — manual refresh throttled to one per 60 s) → **Top News** (the 8 best-ranked features, with excerpt; at most `NEWS_TOP_PER_SOURCE` = 3 from one source unless the Source filter picks one, so a busy site cannot fill it) → **More Stories, Podcasts and Roundups** (everything else, best first, compact) → one status line per source.
+**Tab UI:** filter bar (Source, Search, New stories only, Clear, Refresh — manual refresh throttled to one per 60 s) → **Top News** (the 8 best-ranked features, with excerpt; at most `NEWS_TOP_PER_SOURCE` = 3 from one source unless the Source filter picks one, so a busy site cannot fill it) → **More Stories, Podcasts and Roundups** (everything else, best first, compact) → one status line per source.
 
 **New since you last looked.** The browser remembers the stories already shown on the News tab as short codes (`newsCode`, a hash of the article id) in `dxspots_news_seen` (at most `NEWS_SEEN_MAX`; loader `loadNewsSeen`). A story not in that list is new (`newsIsNew`). Before the tab has ever been opened there is no list, and only stories published in the last 24 hours count. The News tab button carries the count of new stories (`#newsTabCount`, `updateNewsTabCount`; the count's room is always reserved so the tabs never shift when it appears). Opening the tab marks those stories **NEW**, clears the count and saves them as seen (`noteNewsSeen`); the marks stay until the tab is opened again (`openNewsTab`), and stories that arrive while the tab is on screen are marked too. Not carried to a new install (it is not in the installer's `SHARED_SETTINGS`).
+
+**New stories only** (`#newsNewOnly`, saved as `dxspots_news_new_only` = `1`, loader `loadNewsNewOnly`; off by default and on a new install): lists only the stories carrying the NEW mark. With none it says "No new stories since you last looked. Untick "New stories only" to see all N." — never a blank tab. **Clear** unticks it.
 
 **Honest state:** a feed that fails keeps its last good copy and is flagged in red on its source line (`STALE`; `FAILED` when it never loaded) with the reason. A page that is not a readable feed is a failure, not an empty list.
 

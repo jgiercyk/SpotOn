@@ -246,6 +246,7 @@
     gap: 8px; flex-shrink: 0; flex-wrap: wrap;
   }
   .filter-bar label { color: #8f9bb0; font-size: 11px; }
+  .filter-bar label:has(input[type="checkbox"]) { cursor: pointer; }   /* a label that ticks its box when clicked */
   .filter-bar select, .filter-bar input[type="text"] {
     background: #1e1e1e; color: #e6e6e6; border: 1px solid #333;
     border-radius: 3px; padding: 3px 7px; font-size: 12px; font-family: inherit;
@@ -964,7 +965,7 @@
   <span class="clock-item"><span class="clock-label">UTC </span><span id="clockUTC">--:--:--</span></span>
   <span class="clock-item"><span class="clock-label">Local </span><span id="clockLocal">--:--:--</span></span>
   <span id="clockBarSolar">
-    <span class="prop-label">Solar</span>
+    <span class="prop-label" id="propLabel">Solar</span>
     <span class="prop-metric prop-unknown" data-metric="ssn" id="propSSN">SSN <span class="pm-val">--</span></span>
     <span class="prop-sep">|</span>
     <span class="prop-metric prop-unknown" data-metric="sfi" id="propSFI">SFI <span class="pm-val">--</span></span>
@@ -1354,6 +1355,7 @@
   <select id="newsFilterSource"><option value="">All Sources</option></select>
   <label>Search</label>
   <input type="text" id="newsFilterText" placeholder="headline, author, topic…" maxlength="100">
+  <label title="Shows only the stories marked NEW: the ones that arrived since you last opened the News tab"><input type="checkbox" id="newsNewOnly"> New stories only</label>
   <button id="newsBtnClear">Clear</button>
   <button id="newsBtnRefresh">Refresh</button>
   <span id="newsRefreshNote" class="refresh-note"></span>
@@ -3485,12 +3487,21 @@
     const mins = Math.max(0, Math.floor(ms / 60000));
     return mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
   }
+  // "updated 12m ago" for solar numbers that are current; empty when there are none or they are old.
+  // Shown on mouse-over only (the Solar label and each number's tooltip): on the bar it was cut off.
+  function propAgeText() {
+    if (!propData || (propStatus && propStatus.ok === false)) return '';
+    const age = Date.now() - (propData.fetched || 0);
+    if (age > PROP_OLD_MS) return '';
+    const mins = Math.floor(age / 60000);
+    return mins < 2 ? 'just updated' : `updated ${mins}m ago`;
+  }
   function renderPropAge() {
     const el = document.getElementById('propAge');
     const failed = !!(propStatus && propStatus.ok === false);
     const reason = failed && propStatus.error ? String(propStatus.error) : '';
-    // Warnings are short on the bar (it shares a row with the clocks and Search All); the full
-    // sentence with the reason is the tooltip
+    // Only a warning is written on the bar (it shares a row with the clocks and Search All), and it is
+    // short; the full sentence with the reason is the tooltip. Current data shows no text here.
     let text = '', warn = false, title = '';
     if (!propData) {
       if (failed || Date.now() - PAGE_OPENED_AT > PROP_WAIT_MS) {
@@ -3503,14 +3514,13 @@
         text = 'Solar data old';
         const full = `Solar data is old (last update ${hoursMinutesText(age)} ago)`;
         warn = true; title = reason ? `${full}. The last try to update it: ${reason}` : full;
-      } else {
-        const mins = Math.floor(age / 60000);
-        text = mins < 2 ? 'just updated' : `updated ${mins}m ago`;
       }
     }
     el.textContent = text;
     el.title = title;
     el.classList.toggle('prop-warn', warn);
+    const ageText = propAgeText();
+    document.getElementById('propLabel').title = ageText ? `Solar numbers ${ageText}` : title;
   }
 
   function renderPropBar() {
@@ -3545,7 +3555,7 @@
     propTip.innerHTML =
       `<div class="pt-title">${def.title}</div>` +
       def.body.replace(/\n/g, '<br>') +
-      `<div class="pt-cur">Current value: ${curVal}</div>` +
+      `<div class="pt-cur">Current value: ${curVal}${propAgeText() ? ` (${propAgeText()})` : ''}</div>` +
       `<div class="pt-note">${def.note}</div>`;
     propTip.style.display = 'block';
     const r = metric.getBoundingClientRect();
@@ -6157,6 +6167,9 @@
   const NEWS_SEEN_MAX = 800;
   const NEWS_FIRST_RUN_NEW_MS = 24 * 60 * 60 * 1000;
   const NEWS_CODE_RE = /^[0-9a-z]{1,8}$/;
+  // The "New stories only" tick box: saved as '1' when on; anything else (or nothing saved) is off
+  const KEY_NEWS_NEW_ONLY = 'dxspots_news_new_only';
+  function loadNewsNewOnly() { return localStorage.getItem(KEY_NEWS_NEW_ONLY) === '1'; }
   function loadNewsSeen() {
     const saved = readJson(KEY_NEWS_SEEN);
     return Array.isArray(saved) ? new Set(saved.filter(c => typeof c === 'string' && NEWS_CODE_RE.test(c)).slice(-NEWS_SEEN_MAX)) : null;
@@ -6255,7 +6268,9 @@
     noteNewsSeen();
     const fSource = document.getElementById('newsFilterSource').value;
     const fText   = document.getElementById('newsFilterText').value.trim().toLowerCase();
+    const newOnly = document.getElementById('newsNewOnly').checked;
     const shown = (newsData.articles || []).filter(a => {
+      if (newOnly && !newsMarkedNew.has(newsCode(a))) return false;
       if (fSource && a.sourceKey !== fSource) return false;
       if (!fText) return true;
       return [a.title, a.author, a.source, a.excerpt, (a.categories || []).join(' ')].join(' ').toLowerCase().includes(fText);
@@ -6278,6 +6293,7 @@
     const stillLoading = !newsData.lastRefresh;
     empty.style.display = shown.length ? 'none' : '';
     empty.textContent = stillLoading ? 'Loading news…'
+      : total && newOnly && !fSource && !fText ? `No new stories since you last looked. Untick "New stories only" to see all ${total}.`
       : total ? 'No articles match the filters.'
       : 'No news could be loaded — see the source lines below for the reason.';
 
@@ -6287,9 +6303,17 @@
 
   document.getElementById('newsFilterSource').addEventListener('change', renderNewsTab);
   document.getElementById('newsFilterText').addEventListener('input', renderNewsTab);
+  document.getElementById('newsNewOnly').checked = loadNewsNewOnly();
+  function saveNewsNewOnly() {
+    if (document.getElementById('newsNewOnly').checked) localStorage.setItem(KEY_NEWS_NEW_ONLY, '1');
+    else localStorage.removeItem(KEY_NEWS_NEW_ONLY);
+  }
+  document.getElementById('newsNewOnly').addEventListener('change', () => { saveNewsNewOnly(); renderNewsTab(); });
   document.getElementById('newsBtnClear').addEventListener('click', () => {
     document.getElementById('newsFilterSource').value = '';
     document.getElementById('newsFilterText').value = '';
+    document.getElementById('newsNewOnly').checked = false;
+    saveNewsNewOnly();
     renderNewsTab();
   });
   // Manual Refresh buttons (Special Events, News, Active Nets). The button says "Refreshing…" until
