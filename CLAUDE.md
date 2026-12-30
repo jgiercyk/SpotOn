@@ -899,7 +899,7 @@ All messages go through `Tell`/`Fail`. When the environment variable `SPOTON_TES
 
 `README.txt` (plain text, short lines, for a non-technical person; no names, callsigns or paths from any PC) covers: what Spot On is, what is needed (Windows 10/11, Node.js in three steps, or the bundled `node` folder; the `node_modules` folder or `npm install`), how to start, the first three things to do, how to stop (close the tab; the server shuts itself down 15 s after the last tab closes, or 5 minutes after starting if no browser page ever opened), what each launcher message means and where `spoton.log` is, the optional extras (QRZ needs the user's own QRZ XML subscription login; dupe checking needs Ham Radio Deluxe), and what leaves the PC. That privacy line must stay true: the callsign goes to the DX clusters and RBN it logs into, the QRZ login and looked-up calls to QRZ.com, looked-up parks to pota.app, the tabs load from the sites they name, and nothing else typed leaves the PC.
 
-`package.json`: name `spot-on`, version `1.6.0`, `private: true`, `engines.node` `>=14.14.0`, dependencies `express` `^4.22.3` and `ws` `^8.23.4` (raised by `npm audit fix`; keep `npm audit` clean when changing dependencies).
+`package.json`: name `spot-on`, version `1.7.0`, `private: true`, `engines.node` `>=14.14.0`, dependencies `express` `^4.22.3` and `ws` `^8.23.4` (raised by `npm audit fix`; keep `npm audit` clean when changing dependencies).
 
 ---
 
