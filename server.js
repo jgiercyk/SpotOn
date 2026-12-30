@@ -140,11 +140,25 @@ const SE_TITLE_MAX_CHARS       = 90;
 const SE_VA3RJ_TITLE_MAX_CHARS = 110;
 
 // Ham Radio News: feeds and ranking. "primary" outranks "secondary"; a feature outranks routine items.
+// Every feed here was checked on 2026-12-29: it answers Spot On's own client name, is standard RSS 2.0
+// and its site's robots.txt leaves the feed open to ordinary programs. Left out on purpose: the QRZ
+// news forum (answers 403 to programs - never disguise the client to get round that) and DXNews (no
+// answer). everyMs: a feed that publishes weekly is asked less often than NEWS_POLL_MS.
+const NEWS_SLOW_FEED_MS = 60 * 60 * 1000;
 const NEWS_FEEDS = [
-  { key: 'amateurradio', name: 'AmateurRadio.com', url: 'https://www.amateurradio.com/feed/', role: 'primary' },
-  { key: 'swling',       name: 'The SWLing Post',  url: 'https://swling.com/blog/feed/',      role: 'secondary' },
+  { key: 'amateurradio', name: 'AmateurRadio.com',       url: 'https://www.amateurradio.com/feed/',     role: 'primary' },
+  { key: 'arrl',         name: 'ARRL News',              url: 'https://www.arrl.org/news/rss',          role: 'primary' },
+  { key: 'dxworld',      name: 'DX-World',               url: 'https://www.dx-world.net/feed/',         role: 'primary' },
+  { key: 'newsline',     name: 'Amateur Radio Newsline', url: 'https://www.arnewsline.org/?format=rss', role: 'secondary', everyMs: NEWS_SLOW_FEED_MS },
+  { key: 'rsgb',         name: 'RSGB (UK)',              url: 'https://rsgb.org/main/feed/',            role: 'secondary' },
+  { key: 'onallbands',   name: 'OnAllBands',             url: 'https://www.onallbands.com/feed/',       role: 'secondary' },
+  { key: 'qrper',        name: 'QRPer',                  url: 'https://qrper.com/feed/',                role: 'secondary' },
+  { key: 'kb6nu',        name: 'KB6NU',                  url: 'https://www.kb6nu.com/feed/',            role: 'secondary' },
+  { key: 'amsat',        name: 'AMSAT',                  url: 'https://www.amsat.org/feed/',            role: 'secondary', everyMs: NEWS_SLOW_FEED_MS },
+  { key: 'swling',       name: 'The SWLing Post',        url: 'https://swling.com/blog/feed/',          role: 'secondary' },
 ];
-const NEWS_POLL_MS               = 30 * 60 * 1000;
+const NEWS_POLL_MS               = 15 * 60 * 1000;   // as fast as is polite for blog feeds - do not go lower
+const NEWS_POLL_SLACK_MS         = 60 * 1000;        // a feed due within this long is fetched with the others
 const NEWS_MANUAL_REFRESH_MIN_MS = 60000;
 const NEWS_MAX_AGE_DAYS          = 30;          // older articles are not news any more
 const NEWS_EXCERPT_MAX_CHARS     = 220;
@@ -156,10 +170,11 @@ const NEWS_TOPIC_TITLE_POINTS = 5;              // a ham radio topic named in th
 const NEWS_TOPIC_BODY_POINTS  = 2;              // ... or only in the categories / excerpt
 const NEWS_TOPIC_MAX_POINTS   = 20;
 const NEWS_COMMENT_MAX_POINTS = 10;             // one point per reader comment, up to this
-const NEWS_AGE_POINTS_PER_DAY = 2;
+const NEWS_AGE_POINTS_PER_DAY = 4;             // fresh stories lead: a 5-day-old primary story ranks with a new secondary one
 const NEWS_AGE_MAX_POINTS     = 40;            // age can sink an article this far, no further
 const NEWS_SHOW_RE     = /\b(podcast|episode)\b|^AmateurLogic\b|^Ham College\b/i;
-const NEWS_ROUNDUP_RE  = /^Amateur Radio Weekly\b|^Radio Waves:/i;
+const NEWS_ROUNDUP_RE  = /^Amateur Radio Weekly\b|^Radio Waves:|^Amateur Radio Newsline Report\b|^ANS-\d+ AMSAT News Service\b|^GB2RS News Script\b|^DX-WORLD\b.*\bMemories on this Day\b|^DXpedition Timeline\b/i;
+const NEWS_NOTE_RE     = /^QSLs:/i;                 // a blogger's own QSL cards and the like
 const NEWS_SCHEDULE_RE = /\bschedules?\b|\bprogrammes on shortwave\b|\(version [\d.]+\)/i;
 const NEWS_SCHEDULE_CATEGORY_RE = /schedules and frequencies/i;
 const NEWS_GREETING_RE = /^(merry christmas|happy new year|happy holidays|season'?s greetings)\b/i;
@@ -3679,7 +3694,7 @@ function newsExcerpt(text) {
 // What kind of article this is. Everything that is not a recognizably routine item is a feature.
 function newsKind(title, categories) {
   const cats = categories.join(' | ');
-  if (NEWS_GREETING_RE.test(title))                            return 'note';
+  if (NEWS_GREETING_RE.test(title) || NEWS_NOTE_RE.test(title)) return 'note';
   if (NEWS_SHOW_RE.test(title))                                return 'show';
   if (NEWS_ROUNDUP_RE.test(title))                             return 'roundup';
   if (NEWS_SCHEDULE_RE.test(title) || NEWS_SCHEDULE_CATEGORY_RE.test(cats)) return 'schedule';
@@ -3744,10 +3759,12 @@ function rankedNews(now = Date.now()) {
   for (const list of newsBySource.values()) {
     for (const a of list) {
       if (now - a.published > NEWS_MAX_AGE_DAYS * DAY_MS) continue;
-      // A re-issued post ("... (Version 2.0)") replaces its earlier editions
-      const key = `${a.sourceKey}|${a.title.toLowerCase().replace(/\(version [\d.]+\)/g, '').replace(/\s+/g, ' ').trim()}`;
+      // A re-issued post ("... (Version 2.0)") replaces its earlier editions. The same headline
+      // from two sources (AmateurRadio.com reprints other blogs) is listed once: the first to publish.
+      const key = a.title.toLowerCase().replace(/\(version [\d.]+\)/g, '').replace(/\s+/g, ' ').trim();
       const seen = byTitle.get(key);
-      if (!seen || a.published > seen.published) byTitle.set(key, a);
+      const newer = !!seen && a.published > seen.published;
+      if (!seen || (a.sourceKey === seen.sourceKey ? newer : !newer)) byTitle.set(key, a);
     }
   }
   return [...byTitle.values()]
@@ -3786,7 +3803,13 @@ async function pollNewsFeed(feed) {
 }
 
 async function pollNews() {
-  await Promise.all(NEWS_FEEDS.map(pollNewsFeed));   // each feed records its own failure
+  // A slow feed (everyMs) that loaded recently is left alone; one that failed is always tried again
+  const now = Date.now();
+  const due = NEWS_FEEDS.filter(f => {
+    const h = newsHealth.get(f.key);
+    return !f.everyMs || !h.lastRefresh || h.error || now - h.lastRefresh >= f.everyMs - NEWS_POLL_SLACK_MS;
+  });
+  await Promise.all(due.map(pollNewsFeed));   // each feed records its own failure
   newsLastRefresh = Date.now();
   broadcast({ type: 'news_refresh', data: newsPayload() });
 }

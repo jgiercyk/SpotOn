@@ -81,7 +81,7 @@ Local Backend (Node.js / Express)
       ├── HTTP Scraping      → 425 DX News Calendar (HTML)
       ├── PowerShell / ADODB → HRD Logbook (.mdb)
       ├── HTTP Polling       → HamQSL Solar XML (propagation data)
-      ├── HTTP Polling       → News RSS feeds (AmateurRadio.com, The SWLing Post)
+      ├── HTTP Polling       → News RSS feeds (ten sites, see News Tab)
       ├── HTTP Polling       → WA7BNM Contest Calendar (ICS calendar file)
       ├── HTTP Polling       → SKCC member roster (text file, once a day)
       ├── MQTT over TLS      → PSK Reporter live feed (band strip; only with a Home Grid)
@@ -1022,14 +1022,26 @@ Both: after a failed fetch the next try is at 1, 2, 5, 10 minutes (`nextFetchDel
 
 ## News Tab
 
-Tab ID: `news`. Label: `News`. Participates in custom tab ordering. Not tied to Connect: the backend fetches the feeds once the server is listening and every 30 minutes (`NEWS_POLL_MS`), and sends the cached list to new WS clients.
+Tab ID: `news`. Label: `News`. Participates in custom tab ordering. Not tied to Connect: the backend fetches the feeds once the server is listening and every 15 minutes (`NEWS_POLL_MS` — as fast as is polite for blog feeds; do not go lower), and sends the cached list to new WS clients.
 
 **Sources** (`NEWS_FEEDS` in server.js — add a feed there, nothing else is needed):
 
 | Role | Source | Feed |
 |---|---|---|
 | primary | AmateurRadio.com | `https://www.amateurradio.com/feed/` |
+| primary | ARRL News | `https://www.arrl.org/news/rss` |
+| primary | DX-World | `https://www.dx-world.net/feed/` |
+| secondary | Amateur Radio Newsline (hourly) | `https://www.arnewsline.org/?format=rss` |
+| secondary | RSGB (UK) | `https://rsgb.org/main/feed/` |
+| secondary | OnAllBands | `https://www.onallbands.com/feed/` |
+| secondary | QRPer | `https://qrper.com/feed/` |
+| secondary | KB6NU | `https://www.kb6nu.com/feed/` |
+| secondary | AMSAT (hourly) | `https://www.amsat.org/feed/` |
 | secondary | The SWLing Post | `https://swling.com/blog/feed/` |
+
+**Choosing sources** (all checked 2026-12-29): a feed is added only when it answers Spot On's own client name, is RSS 2.0 with dated items, and its site's robots.txt leaves the feed open to ordinary programs. Left out on purpose: the QRZ news forum (answers 403 to programs — never disguise the client to get round a refusal), DXNews (no answer), Hackaday's ham tag (a few posts a year), daily.hamweekly.com (Atom, and it only repeats other sites). Newsline's and QRPer's robots.txt shut out named AI-training crawlers; Spot On is a feed reader that shows a headline, a short excerpt and a link, and trains nothing — if either site objects, remove it. A feed with `everyMs` (the two weekly bulletins, large files) is fetched at most that often (`NEWS_SLOW_FEED_MS`, 1 h) unless its last fetch failed.
+
+**Same headline twice.** AmateurRadio.com reprints other blogs. Articles are keyed by headline alone (`rankedNews`): from two sources the first to publish is kept; from one source the newest edition is kept.
 
 Both are standard RSS 2.0 (WordPress) and share one reader, `parseNewsFeed()`. Only the headline, author, date, categories, comment count and a short plain-text excerpt (220 chars) are kept; the article is read on the publisher's site. Every headline is a link straight to the publisher (new browser tab, `safeUrl()`).
 
@@ -1043,15 +1055,17 @@ Both are standard RSS 2.0 (WordPress) and share one reader, `parseNewsFeed()`. O
 | Source | primary 30, secondary 10 |
 | Ham radio topics | 5 per topic named in the headline, 2 if only in categories/excerpt, max 20 (`NEWS_TOPIC_RES`) |
 | Reader comments | 1 each, max 10 (only feeds that publish a count) |
-| Age | −2 per day, at most −40; articles older than 30 days are dropped |
+| Age | −4 per day, at most −40; articles older than 30 days are dropped |
 
 Scores are recomputed every time the list is sent, so age is always current. Each article carries `why`, the plain-text breakdown, shown as the tooltip on its score — the ranking is never a black box. A re-issued post ("… (Version 2.0)") replaces its earlier editions.
 
-**Tab UI:** filter bar (Source, Search, Clear, Refresh — manual refresh throttled to one per 60 s) → **Top News** (the 8 best-ranked features, with excerpt) → **More Stories, Podcasts and Roundups** (everything else, best first, compact) → one status line per source.
+**Tab UI:** filter bar (Source, Search, Clear, Refresh — manual refresh throttled to one per 60 s) → **Top News** (the 8 best-ranked features, with excerpt; at most `NEWS_TOP_PER_SOURCE` = 3 from one source unless the Source filter picks one, so a busy site cannot fill it) → **More Stories, Podcasts and Roundups** (everything else, best first, compact) → one status line per source.
+
+**New since you last looked.** The browser remembers the stories already shown on the News tab as short codes (`newsCode`, a hash of the article id) in `dxspots_news_seen` (at most `NEWS_SEEN_MAX`; loader `loadNewsSeen`). A story not in that list is new (`newsIsNew`). Before the tab has ever been opened there is no list, and only stories published in the last 24 hours count. The News tab button carries the count of new stories (`#newsTabCount`, `updateNewsTabCount`; the count's room is always reserved so the tabs never shift when it appears). Opening the tab marks those stories **NEW**, clears the count and saves them as seen (`noteNewsSeen`); the marks stay until the tab is opened again (`openNewsTab`), and stories that arrive while the tab is on screen are marked too. Not carried to a new install (it is not in the installer's `SHARED_SETTINGS`).
 
 **Honest state:** a feed that fails keeps its last good copy and is flagged in red on its source line (`STALE`; `FAILED` when it never loaded) with the reason. A page that is not a readable feed is a failure, not an empty list.
 
-**Counts:** each feed's `health[].items` is the number of its articles in the list actually sent (after the 30-day cut-off and the re-issue collapse), so the source line agrees with what is listed; `health[].itemsRead` is how many articles the feed itself carried. A feed that failed is retried at 1, 2, 5, 10 minutes, then every 30 minutes.
+**Counts:** each feed's `health[].items` is the number of its articles in the list actually sent (after the 30-day cut-off and the re-issue collapse), so the source line agrees with what is listed; `health[].itemsRead` is how many articles the feed itself carried. A feed that failed is retried at 1, 2, 5, 10 minutes, then every 15 minutes.
 
 - WS message `news_refresh` `{ articles, lastRefresh, health }`, `health` = `[{ key, name, role, status, lastRefresh, items, itemsRead, error }]`
 - `POST /api/news/refresh` — `{ status: 'refreshing' }` or 429 (friendly throttle sentence)

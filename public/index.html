@@ -603,6 +603,10 @@
   .news-kind-schedule { background: #262626; color: #b0b0b0; }
   .news-kind-note     { background: #262626; color: #b0b0b0; }
   .news-score { color: #8F9BB0; cursor: help; border-bottom: 1px dotted #55617a; }
+  .news-new { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 700; background: #7a3b00; color: #ffd08a; vertical-align: 1px; }
+  /* How many stories are new: always takes its room in the News tab button, so the tabs never shift */
+  .tab-new-count { display: inline-block; min-width: 20px; margin-left: 5px; padding: 0 4px; border-radius: 8px; font-size: 11px; font-weight: 700; background: #7a3b00; color: #ffd08a; text-align: center; visibility: hidden; }
+  .tab-new-count.has-new { visibility: visible; }
   .news-empty { padding: 14px; color: #BFC7D5; font-size: 13px; }
   .news-sources { padding: 6px 14px 12px; font-size: 11px; color: #BFC7D5; }
   .news-sources .news-src-bad { color: #ff7a6a; font-weight: 600; }
@@ -2632,7 +2636,7 @@
     if (tab === 'rbn')      { renderRbnTable(); renderRbnControls(); }
     if (tab === 'se')       renderSeTable();
     if (tab === 'nets')     renderNetsTab();
-    if (tab === 'news')     renderNewsTab();
+    if (tab === 'news')     openNewsTab();
     if (tab === 'contests') renderContestsTab();
     if (tab === 'dmr')      renderDmrTab();
     sendDmrWatch();   // the server reads the DMR stream only while this tab is on screen
@@ -2695,6 +2699,7 @@
       btn.className = 'tab-btn' + (id === currentTab ? ' active' : '');
       btn.dataset.tab = id;
       btn.textContent = TAB_DEFS[id];
+      if (id === 'news') btn.insertAdjacentHTML('beforeend', '<span class="tab-new-count" id="newsTabCount"></span>');
       btn.title = (TAB_TIPS[id] || '') + TAB_TIP_DRAG;
       btn.draggable = true;
 
@@ -2730,6 +2735,7 @@
 
       bar.appendChild(btn);
     });
+    updateNewsTabCount();
   }
 
   // --- Storage helpers ---
@@ -3083,7 +3089,7 @@
       else if (msg.type === 'propagation')         { propData = msg.data; propStatus = null; renderPropBar(); renderBandStrip(); }
       else if (msg.type === 'propagation_status')  { propStatus = msg.data || msg; renderPropBar(); }
       else if (msg.type === 'nets_refresh')        { netsData = msg.data; finishManualRefresh('nets'); if (currentTab === 'nets') renderNetsTab(); updateNetsLastRefresh(); }
-      else if (msg.type === 'news_refresh')        { newsData = msg.data; finishManualRefresh('news'); if (currentTab === 'news') renderNewsTab(); }
+      else if (msg.type === 'news_refresh')        { newsData = msg.data; finishManualRefresh('news'); if (currentTab === 'news') renderNewsTab(); else updateNewsTabCount(); }
       else if (msg.type === 'contests_refresh')    { contestData = msg.data; if (currentTab === 'contests') renderContestsTab(); }
       else if (msg.type === 'skcc_status')         { skccData = msg.data; if (currentTab === 'skcc') renderSkccTab(); }
       else if (msg.type === 'psk_activity')        { notePskActivity(msg.data); }
@@ -5930,6 +5936,54 @@
   // filters and draws them. Headlines link straight to the publisher's site.
 
   const NEWS_TOP_COUNT = 8;        // features shown under Top News; the rest go under More
+  const NEWS_TOP_PER_SOURCE = 3;   // ... at most this many from one source, so a busy site cannot fill it
+  // New since the user last looked: the stories already shown on the News tab are remembered (as short
+  // codes) in KEY_NEWS_SEEN. A story not in that list is NEW. Before the tab has ever been opened
+  // there is no list, and only stories from the last NEWS_FIRST_RUN_NEW_MS count as new.
+  const KEY_NEWS_SEEN = 'dxspots_news_seen';
+  const NEWS_SEEN_MAX = 800;
+  const NEWS_FIRST_RUN_NEW_MS = 24 * 60 * 60 * 1000;
+  const NEWS_CODE_RE = /^[0-9a-z]{1,8}$/;
+  function loadNewsSeen() {
+    const saved = readJson(KEY_NEWS_SEEN);
+    return Array.isArray(saved) ? new Set(saved.filter(c => typeof c === 'string' && NEWS_CODE_RE.test(c)).slice(-NEWS_SEEN_MAX)) : null;
+  }
+  let newsSeen = loadNewsSeen();       // Set of codes, or null when the News tab has never been opened
+  const newsMarkedNew = new Set();     // stories marked NEW during this visit to the tab: the mark stays until the tab is opened again
+  function newsCode(a) {               // a short stable code for one story (32-bit FNV-1a of its id)
+    let h = 0x811c9dc5;
+    for (const ch of String(a.id || a.link || a.title)) h = Math.imul(h ^ ch.codePointAt(0), 0x01000193);
+    return (h >>> 0).toString(36);
+  }
+  function newsIsNew(a) {
+    return newsSeen ? !newsSeen.has(newsCode(a)) : Date.now() - a.published < NEWS_FIRST_RUN_NEW_MS;
+  }
+  function updateNewsTabCount() {
+    const el = document.getElementById('newsTabCount');
+    if (!el) return;
+    const n = (newsData.articles || []).filter(newsIsNew).length;
+    el.textContent = n ? String(n) : '';
+    el.classList.toggle('has-new', n > 0);
+    el.title = n ? `${n} news ${n === 1 ? 'story' : 'stories'} you have not seen yet` : '';
+  }
+  // The News tab is on screen: mark what is new, then remember everything listed as seen
+  function noteNewsSeen() {
+    const articles = newsData.articles || [];
+    if (!articles.length) return;
+    for (const a of articles) if (newsIsNew(a)) newsMarkedNew.add(newsCode(a));
+    const seen = newsSeen || new Set();
+    const before = seen.size;
+    for (const a of articles) seen.add(newsCode(a));
+    if (!newsSeen || seen.size !== before) {
+      newsSeen = new Set([...seen].slice(-NEWS_SEEN_MAX));
+      localStorage.setItem(KEY_NEWS_SEEN, JSON.stringify([...newsSeen]));
+    }
+    updateNewsTabCount();
+  }
+  function openNewsTab() {
+    newsMarkedNew.clear();
+    renderNewsTab();
+  }
   const NEWS_KIND_LABELS = { feature: 'Feature', roundup: 'Roundup', show: 'Podcast / show', schedule: 'Schedule', note: 'Note' };
   let newsData = { articles: [], lastRefresh: 0, health: [] };
 
@@ -5948,10 +6002,11 @@
       ? `<a class="news-title" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(a.title)}</a>`
       : `<span class="news-title">${esc(a.title)}</span>`;
     const published = new Date(a.published);
+    const isNew = newsMarkedNew.has(newsCode(a));
     return `<li class="news-item">
       <span class="news-rank">${rank}</span>
       <div class="news-body">
-        ${title}
+        ${isNew ? '<span class="news-new" title="New since you last opened the News tab">NEW</span>' : ''}${title}
         <div class="news-meta">
           <span class="news-kind news-kind-${esc(a.kind)}">${esc(NEWS_KIND_LABELS[a.kind] || a.kind)}</span>
           <span>${esc(a.source)}</span>
@@ -5984,6 +6039,7 @@
 
   function renderNewsTab() {
     renderNewsSources();
+    noteNewsSeen();
     const fSource = document.getElementById('newsFilterSource').value;
     const fText   = document.getElementById('newsFilterText').value.trim().toLowerCase();
     const shown = (newsData.articles || []).filter(a => {
@@ -5992,7 +6048,9 @@
       return [a.title, a.author, a.source, a.excerpt, (a.categories || []).join(' ')].join(' ').toLowerCase().includes(fText);
     });
     // Server order is best-first. Top News takes the best features; everything else follows below.
-    const top  = shown.filter(a => a.kind === 'feature').slice(0, NEWS_TOP_COUNT);
+    const perSource = {};
+    const top  = shown.filter(a => a.kind === 'feature' && (fSource || (perSource[a.sourceKey] = (perSource[a.sourceKey] || 0) + 1) <= NEWS_TOP_PER_SOURCE))
+                      .slice(0, NEWS_TOP_COUNT);
     const more = shown.filter(a => !top.includes(a));
 
     document.getElementById('newsTopList').innerHTML  = top.map((a, i) => newsItemHtml(a, i + 1, true)).join('');
