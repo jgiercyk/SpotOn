@@ -110,6 +110,32 @@
   .prop-storm { color: #e05050; }
   .prop-unknown { color: #8f9bb0; }
 
+  /* Band activity strip: one mark per band, coloured by how many stations were spotted on it lately.
+     In the clock bar next to the solar numbers on a wide window; on a row of its own below that
+     (placeBandStrip), so it never squeezes the solar numbers or the search box. */
+  #bandStrip { display: flex; align-items: center; gap: 4px; font-size: 11px; user-select: none; white-space: nowrap; }
+  #bandStrip .band-strip-label { color: #7eb8f7; text-transform: uppercase; letter-spacing: 0.06em; margin-right: 2px; cursor: pointer; padding: 1px 3px; border-radius: 3px; }
+  #bandStrip .band-strip-label:hover { background: #1a2030; text-decoration: underline; }
+  #bandStrip .band-strip-sep { color: #7a8599; }
+  .band-mark { padding: 1px 3px; border-radius: 3px; cursor: pointer; }
+  .band-mark:hover { background: #1a2030; }
+  .band-mark.band-open    { color: #22cc66; }
+  .band-mark.band-heard   { font-weight: 700; }   /* stations actually heard; plain weight = forecast only */
+  .band-mark.band-some    { color: #ffb74d; }
+  .band-mark.band-dead    { color: #ff5a5a; }
+  .band-mark.band-unknown { color: #8f9bb0; cursor: default; }
+  /* PSK Reporter live feed mark: green = live, struck through = not live (the tooltip says why) */
+  .band-psk { padding: 1px 3px; letter-spacing: 0.06em; cursor: help; color: #8f9bb0; }
+  .band-psk.psk-ok   { color: #22cc66; }
+  .band-psk.psk-wait { color: #bfc7d5; }
+  .band-psk.psk-down { color: #ffb74d; text-decoration: line-through; }
+  .band-psk.psk-idle { text-decoration: line-through; }
+  #bandStripRow {
+    display: none; background: #0f0f1e; border-bottom: 1px solid #1a1a3a; padding: 3px 14px;
+    font-family: Consolas, monospace; flex-shrink: 0;
+  }
+  #bandStripRow.in-use { display: flex; }
+
   /* Propagation tooltip popup */
   #propTooltip {
     position: fixed; z-index: 9000;
@@ -927,6 +953,7 @@
     <span class="prop-metric prop-unknown" data-metric="xray" id="propXRay">X-Ray <span class="pm-val">--</span></span>
     <span class="prop-age" id="propAge"></span>
   </span>
+  <span id="bandStrip"></span>
   <div id="searchBarWrap">
     <label>Search All</label>
     <span class="input-x-wrap">
@@ -935,6 +962,7 @@
     <button id="btnGlobalSearch" title="Search every tab for a callsign, park, band or any word; results open on the Search tab">Search</button>
   </div>
 </div>
+<div id="bandStripRow"></div>
 <div id="propTooltip"></div>
 
 <div id="tabBar">
@@ -3052,12 +3080,13 @@
       else if (msg.type === 'se_loading')          { markSeLoading(msg.data.source); if (currentTab === 'se') renderSeTable(); }
       else if (msg.type === 'special_events_refresh') { handleSeRefresh(msg.data); }
       else if (msg.type === 'se_heard')            { seHeard = msg.data.heard || []; if (currentTab === 'se') renderSeHeard(); }
-      else if (msg.type === 'propagation')         { propData = msg.data; propStatus = null; renderPropBar(); }
+      else if (msg.type === 'propagation')         { propData = msg.data; propStatus = null; renderPropBar(); renderBandStrip(); }
       else if (msg.type === 'propagation_status')  { propStatus = msg.data || msg; renderPropBar(); }
       else if (msg.type === 'nets_refresh')        { netsData = msg.data; finishManualRefresh('nets'); if (currentTab === 'nets') renderNetsTab(); updateNetsLastRefresh(); }
       else if (msg.type === 'news_refresh')        { newsData = msg.data; finishManualRefresh('news'); if (currentTab === 'news') renderNewsTab(); }
       else if (msg.type === 'contests_refresh')    { contestData = msg.data; if (currentTab === 'contests') renderContestsTab(); }
       else if (msg.type === 'skcc_status')         { skccData = msg.data; if (currentTab === 'skcc') renderSkccTab(); }
+      else if (msg.type === 'psk_activity')        { notePskActivity(msg.data); }
       else if (msg.type === 'dmr_refresh')         { dmrData = msg.data; if (currentTab === 'dmr') renderDmrTab(); }
       else if (msg.type === 'rbn_spot')     { addRbnSpot(msg.data); }
       else if (msg.type === 'skimmer_list') { mergeSkimmerList(msg.data); }
@@ -3626,6 +3655,243 @@
     if (currentTab === 'colonies') renderColoniesSpotTable();
     renderPropAge();
   }, 60000);
+
+  // --- Band activity strip ---
+  // One mark per band beside the solar numbers: green = open (several stations spotted lately),
+  // amber = a little activity, red = dead (no spots), grey = not known (not connected). Counted from
+  // the spots this page already holds (Live Spots, POTA, RBN) — nothing extra is fetched.
+  const BAND_STRIP_BANDS       = ['160m', '80m', '40m', '30m', '20m', '17m', '15m', '12m', '10m', '6m'];
+  const BAND_ACTIVITY_MS       = 15 * 60 * 1000;   // look back this far
+  const BAND_OPEN_MIN_STATIONS = 5;                // this many different stations = open
+  const BAND_STRIP_REFRESH_MS  = 5000;
+  const BAND_STRIP_INLINE_MIN_PX = 1500;           // narrower windows show the strip on its own row
+  const BAND_ACTIVITY_WORDS    = '15 minutes';
+
+  const BAND_NEAR_MILES        = 500;              // "near me": heard by a skimmer this close to the Home Grid
+  const US_CALL_RE             = /^[NWAK]/i;       // the same test as the US Spotters Only filter
+  const KEY_BAND_SCOPE         = 'dxspots_band_scope';   // 'world' or 'near'
+  function loadBandScope() { return localStorage.getItem(KEY_BAND_SCOPE) === 'near' ? 'near' : 'world'; }
+
+  // Different stations spotted per band in the last BAND_ACTIVITY_MS, counted two ways:
+  //   world — every spot, whoever reported it
+  //   near  — reported from near the user: an RBN skimmer within BAND_NEAR_MILES of the Home Grid
+  //           (with no Home Grid, or a skimmer of unknown location: a US skimmer callsign), or a
+  //           cluster / POTA spotter with a US callsign (a spot gives no location for its spotter)
+  // Returns { '20m': { world: Set of callsigns, near: Set of callsigns } }
+  function bandActivity(now) {
+    const heard = Object.fromEntries(BAND_STRIP_BANDS.map(b => [b, { world: new Set(), near: new Set() }]));
+    const home = gridToLatLon(loadHomeStation().grid);
+    const note = (band, call, at, isNear) => {
+      if (!heard[band] || !call || now - at > BAND_ACTIVITY_MS) return;
+      const c = String(call).toUpperCase();
+      heard[band].world.add(c);
+      if (isNear()) heard[band].near.add(c);
+    };
+    const skimmerNear = call => {
+      const info = home && skimmerInfo(call);
+      return info && info.lat != null && info.lon != null
+        ? distanceMiles(home.lat, home.lon, info.lat, info.lon) <= BAND_NEAR_MILES
+        : US_CALL_RE.test(call || '');
+    };
+    for (const s of spots)     note(s.band, s.call, s._at, () => US_CALL_RE.test(s.spotter || ''));
+    for (const s of rbnSpots)  note(s.band, s.heardCall, s._clientAt, () => skimmerNear(s.skimmerCall));
+    // PSK Reporter: stations heard by receivers in the grid squares around the Home Grid - near by definition
+    const psk = pskLiveBands(now);
+    for (const band of BAND_STRIP_BANDS) {
+      for (const call of (psk[band] && psk[band].calls) || []) note(band, call, now, () => true);
+    }
+    for (const s of potaSpots) {
+      const iso = String(s.spotTime || '');
+      note(s.band, s.activator, Date.parse(iso.endsWith('Z') ? iso : iso + 'Z') || 0, () => US_CALL_RE.test(s.spotter || ''));
+    }
+    return heard;
+  }
+
+  // --- Forecast: what the solar numbers say should be open ---
+  // The solar feed (HamQSL) publishes its own forecast for four band groups, by day and by night:
+  // Good / Fair / Poor. The strip starts from that and then follows what is actually spotted.
+  const BAND_FORECAST_GROUP = { '80m': '80m-40m', '40m': '80m-40m', '30m': '30m-20m', '20m': '30m-20m',
+                                '17m': '17m-15m', '15m': '17m-15m', '12m': '12m-10m', '10m': '12m-10m' };
+  const BAND_FORECAST_LEVEL = { Poor: 0, Fair: 1, Good: 2 };
+  const BAND_LEVEL_CLASS    = ['band-dead', 'band-some', 'band-open'];
+  const BAND_LEVEL_WORDS    = ['looks DEAD', 'has a little activity', 'is OPEN'];
+  const BAND_SETTLE_MS      = 10 * 60 * 1000;   // spots must have been arriving this long before silence counts
+  const DAY_START_HOUR = 6, DAY_END_HOUR = 18;  // "daytime" by the PC clock when no Home Grid is set
+
+  // Is the sun above the horizon at this place and moment? (Standard low-precision solar position.)
+  function sunIsUp(lat, lon, ms) {
+    const rad = Math.PI / 180;
+    const d = ms / 86400000 - 10957.5;                     // days since 2000-01-01 12:00 UTC
+    const g = (357.529 + 0.98560028 * d) * rad;
+    const L = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad;
+    const e = (23.439 - 0.00000036 * d) * rad;
+    const dec = Math.asin(Math.sin(e) * Math.sin(L));
+    const ra  = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+    const gmstHours = 18.697374558 + 24.06570982441908 * d;
+    const hourAngle = (gmstHours * 15 + lon) * rad - ra;
+    return Math.sin(lat * rad) * Math.sin(dec) + Math.cos(lat * rad) * Math.cos(dec) * Math.cos(hourAngle) > 0;
+  }
+  // Day or night where the user is: by the sun at the Home Grid, else by the PC's clock
+  function userDaytime(now) {
+    const home = gridToLatLon(loadHomeStation().grid);
+    if (home) return { day: sunIsUp(home.lat, home.lon, now), how: `at ${loadHomeStation().grid}` };
+    const hour = new Date(now).getHours();
+    return { day: hour >= DAY_START_HOUR && hour < DAY_END_HOUR, how: 'by this PC\'s clock' };
+  }
+  // The forecast for one band: { level: 0 dead | 1 some | 2 open, text } or null when the feed gives none
+  function bandForecast(band, daytime) {
+    const bands = propData && propData.bands && typeof propData.bands === 'object' ? propData.bands : null;
+    const time = daytime.day ? 'day' : 'night';
+    const when = `${daytime.day ? 'daytime' : 'night'} ${daytime.how}`;
+    const fromGroup = (group, note) => {
+      const word = bands && bands[group] && bands[group][time];
+      return Object.prototype.hasOwnProperty.call(BAND_FORECAST_LEVEL, word) ? { level: BAND_FORECAST_LEVEL[word], text: `${word} (${note}${when})` } : null;
+    };
+    if (BAND_FORECAST_GROUP[band]) return fromGroup(BAND_FORECAST_GROUP[band], '');
+    if (band === '160m') {   // not in the feed: 160m is absorbed in daylight; at night it follows 80m-40m
+      return daytime.day ? { level: 0, text: `Poor (160m does not carry far in daylight; ${when})` } : fromGroup('80m-40m', 'taken from 80m-40m; ');
+    }
+    if (band === '6m' && propData && typeof propData.eSkip === 'string') {   // sporadic-E note for North America
+      const closed = /closed/i.test(propData.eSkip);
+      return { level: closed ? 0 : 1, text: `${closed ? 'Poor' : 'Fair'} (sporadic-E in North America: ${propData.eSkip})` };
+    }
+    return null;
+  }
+
+  // Forecast and spots together. heardN = stations spotted in the view on show; settled = spots have
+  // been arriving long enough for silence to mean something.
+  //   several stations heard          -> open, whatever the forecast said
+  //   a few heard                     -> at least "a little activity"; open if the forecast agrees
+  //   none heard, still gathering     -> the forecast alone
+  //   none heard, settled             -> one step below the forecast (dead when there is no forecast)
+  // Returns { level (null = not known), why }
+  function bandVerdict(forecast, heardN, settled) {
+    if (heardN >= BAND_OPEN_MIN_STATIONS) return { level: 2, why: 'Confirmed by the stations heard.' };
+    if (heardN > 0) return { level: Math.max(forecast ? forecast.level : 1, 1), why: 'A few stations heard.' };
+    if (!settled) return forecast ? { level: forecast.level, why: 'This is the forecast alone: Spot On is not receiving spots yet, or has only just started.' }
+                                  : { level: null, why: '' };
+    return forecast ? { level: Math.max(forecast.level - 1, 0), why: forecast.level > 0 ? 'Nothing has been heard, so it is shown one step below the forecast.' : 'Nothing has been heard.' }
+                    : { level: 0, why: 'Nothing has been heard.' };
+  }
+
+  const stationsText = n => n === 0 ? 'no stations' : `${n} station${n === 1 ? '' : 's'}`;
+  // Where the heard stations are: "Germany 5, Italy 3, Japan 2 and 4 other places" (most first), by
+  // the country each callsign belongs to. '' when none of the callsigns could be placed.
+  const BAND_WHERE_MAX = 6;
+  function bandWhereText(calls) {
+    const counts = new Map();
+    for (const call of calls) {
+      const country = callCountry(call);
+      if (country) counts.set(country, (counts.get(country) || 0) + 1);
+    }
+    const sorted = [...counts.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
+    const shown = sorted.slice(0, BAND_WHERE_MAX).map(([country, n]) => `${country} ${n}`);
+    const rest = sorted.length - shown.length;
+    return shown.join(', ') + (rest > 0 ? ` and ${rest} other place${rest === 1 ? '' : 's'}` : '');
+  }
+  // --- PSK Reporter live feed (server message psk_activity, every 15 s) ---
+  // { at, health: { status, error, since }, squares, windowMinutes, bands: { '20m': { count, calls } }, credit }
+  const PSK_STALE_MS = 60 * 1000;   // a summary older than this is not counted (the link to the server dropped)
+  let pskData = null, pskDataAt = 0;
+  function notePskActivity(data) {
+    if (!data || typeof data !== 'object') return;
+    pskData = data;
+    pskDataAt = Date.now();
+    renderBandStrip();
+  }
+  function pskLiveBands(now) {
+    const fresh = pskData && now - pskDataAt <= PSK_STALE_MS && pskData.bands && typeof pskData.bands === 'object';
+    return fresh ? pskData.bands : {};
+  }
+  function pskHealthNow(now) {
+    const h = (pskData && now - pskDataAt <= PSK_STALE_MS && pskData.health) || {};
+    return { status: String(h.status || 'IDLE'), error: String(h.error || ''), since: Number(h.since) || 0 };
+  }
+  function pskMarkHtml(now) {
+    const h = pskHealthNow(now);
+    const squares = pskData && Array.isArray(pskData.squares) ? pskData.squares.map(String) : [];
+    const credit = String((pskData && pskData.credit) || '');
+    const where = squares.length ? ` (grid squares ${squares.join(', ')})` : '';
+    const [cls, text] =
+        h.status === 'OK'         ? ['psk-ok',   `LIVE: the strip also counts stations being heard right now by receivers around your Home Grid${where}, from PSK Reporter. It updates every few seconds.`]
+      : h.status === 'CONNECTING' ? ['psk-wait', 'Connecting to the PSK Reporter live feed…']
+      : h.status === 'DOWN'       ? ['psk-down', `The PSK Reporter live feed is NOT WORKING right now. ${h.error || 'It could not be reached.'} The strip still uses the solar forecast and your spot sources.`]
+      :                             ['psk-idle', 'The PSK Reporter live feed is OFF. Type your Home Grid Square in Configure and the strip will also count stations being heard right now by receivers around you.'];
+    return `<span class="band-strip-sep">|</span><span class="band-psk ${cls}" title="${esc(text + (credit ? '\n' + credit : ''))}">PSK</span>`;
+  }
+
+  let bandFeedsSince = 0;   // when the spot feeds were first seen connected (0 = not connected)
+  function renderBandStrip() {
+    const now = Date.now();
+    const heard = bandActivity(now);
+    const scope = loadBandScope();
+    const grid = loadHomeStation().grid;
+    bandFeedsSince = feedsConnected() ? (bandFeedsSince || now) : 0;
+    const pskHealth = pskHealthNow(now), pskBands = pskLiveBands(now);
+    const pskLive = pskHealth.status === 'OK';
+    const settled = (!!bandFeedsSince && now - bandFeedsSince >= BAND_SETTLE_MS) ||
+                    (pskLive && pskHealth.since > 0 && now - pskHealth.since >= BAND_SETTLE_MS);
+    const daytime = userDaytime(now);
+    const nearWords = (grid ? `by US stations and by skimmers within ${BAND_NEAR_MILES} miles of ${grid}` : 'by US stations and US skimmers') +
+                      (pskLive ? ', and by PSK Reporter receivers around you' : '');
+    const marks = BAND_STRIP_BANDS.map(band => {
+      const n = heard[band][scope].size;
+      const forecast = bandForecast(band, daytime);
+      const verdict = bandVerdict(forecast, n, settled);
+      const cls = verdict.level === null ? 'band-unknown' : BAND_LEVEL_CLASS[verdict.level] + (n > 0 ? ' band-heard' : '');
+      // Where the band is open to: the countries of the stations heard. The solar forecast has no
+      // direction in it, so with nothing heard there is honestly nothing to say.
+      const where = bandWhereText(heard[band][scope]);
+      const whereLine = where ? (scope === 'near' ? `OPEN TO (stations heard from your area): ${where}.` : `Stations on the band are in: ${where}.`)
+        : n > 0 ? 'Where to: the stations heard could not be placed by callsign.'
+        : scope === 'near' ? 'Open to where: not known yet — no stations have been heard from your area. The solar forecast does not give a direction.'
+        :                    'Where: not known yet — no stations have been heard.';
+      const tip = [
+        verdict.level === null
+          ? `${band}: not known yet — no solar forecast has arrived and no spots are being received. Press Connect.`
+          : `${band} ${BAND_LEVEL_WORDS[verdict.level]} ${scope === 'near' ? 'near you' : 'worldwide'}. ${verdict.why}`,
+        whereLine,
+        `Solar forecast: ${forecast ? forecast.text : 'none'}.`,
+        `Heard in the last ${BAND_ACTIVITY_WORDS}: near you ${stationsText(heard[band].near.size)} (${nearWords}); worldwide ${stationsText(heard[band].world.size)}.`,
+        ...(pskLive ? [`Live from PSK Reporter: ${stationsText(Number(pskBands[band] && pskBands[band].count) || 0)} heard by receivers around you.`] : []),
+        'Click to see this band in Live Spots.',
+      ].join('\n');
+      return `<span class="band-mark ${cls}" data-band="${esc(band)}" title="${esc(tip)}">${esc(band.replace('m', ''))}</span>`;
+    });
+    const labelTip = 'Each band starts from the solar forecast (what should be open), then follows what is actually heard. Bold = stations heard; plain = forecast only. ' +
+      (scope === 'near'
+        ? `Counting stations heard NEAR YOU (${nearWords}). Click to count the whole world instead.`
+        : 'Counting stations heard in the WHOLE WORLD. Click to count only what is heard near you.') +
+      ' Green = open, amber = a little activity, red = dead.';
+    document.getElementById('bandStrip').innerHTML =
+      `<span class="band-strip-label" id="bandScopeBtn" title="${esc(labelTip)}">Bands · ${scope === 'near' ? 'near me' : 'world'}</span>` +
+      marks.join('<span class="band-strip-sep">|</span>') + pskMarkHtml(now);
+  }
+
+  // Wide window: in the clock bar next to the solar numbers. Narrower: on its own row under it.
+  const bandStripWide = window.matchMedia(`(min-width: ${BAND_STRIP_INLINE_MIN_PX}px)`);
+  function placeBandStrip() {
+    const strip = document.getElementById('bandStrip'), row = document.getElementById('bandStripRow');
+    if (bandStripWide.matches) document.getElementById('clockBarSolar').after(strip); else row.appendChild(strip);
+    row.classList.toggle('in-use', !bandStripWide.matches);
+  }
+  bandStripWide.addEventListener('change', placeBandStrip);
+  document.getElementById('bandStrip').addEventListener('click', e => {
+    if (e.target.closest('#bandScopeBtn')) {   // the label switches between the world and near me
+      localStorage.setItem(KEY_BAND_SCOPE, loadBandScope() === 'near' ? 'world' : 'near');
+      renderBandStrip();
+      return;
+    }
+    const mark = e.target.closest('.band-mark');
+    if (!mark || mark.classList.contains('band-unknown')) return;
+    document.getElementById('filterBand').value = mark.dataset.band;
+    switchTab('spots');
+    renderTable();
+  });
+  placeBandStrip();
+  // First drawn once the whole script has run: it reads settings whose rules are defined further down
+  setTimeout(renderBandStrip, 0);
+  setInterval(renderBandStrip, BAND_STRIP_REFRESH_MS);
 
   function matchesRbnFilters(s) {
     const band    = document.getElementById('rbnFilterBand').value;

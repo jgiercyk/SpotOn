@@ -1,6 +1,7 @@
 'use strict';
 
 const net    = require('net');
+const tls    = require('tls');
 const http   = require('http');
 const https  = require('https');
 const path   = require('path');
@@ -202,6 +203,34 @@ const SKCC_NUMBER_RE          = /^\d{1,6}[CTS]?$/;                    // 1234, 1
 const SKCC_FORMER_CALL_RE     = /\/(SK|EX)$/;    // roster marks for calls no longer held by that member
 const SKCC_FIELD_MAX_CHARS    = 40;
 const SKCC_EVENT_CALL_RE      = /^K3Y\//;        // K3Y/4 is the event station, not a member's own call
+
+// PSK Reporter live feed (mqtt.pskreporter.info, run by Tom Fanning M0LTE with PSK Reporter's
+// permission): every reception report as an MQTT message. Its terms of use (read 2026-12-29):
+//   * free, no account, no need to ask; "one connection per user, filtered to that user's own
+//     callsign or grid" — so Spot On subscribes only to receivers in the squares around the Home Grid
+//   * the client id starts with the program's name
+//   * reconnect gently: wait a few seconds, longer each time, up to a couple of minutes
+//   * credit must be shown to the user (PSK_CREDIT)
+// Do NOT poll PSK Reporter's query API faster than once every five minutes (its own rule), and do
+// not subscribe to whole bands or the whole feed.
+const PSK_HOST               = 'mqtt.pskreporter.info';
+const PSK_PORT               = 1884;             // MQTT over TLS
+const PSK_TLS                = true;
+const PSK_CLIENT_NAME        = 'spot-on';        // client id = this name + a random part
+const PSK_TOPIC_PREFIX       = 'pskr/filter/v2'; // complete spots only
+const PSK_CREDIT             = 'Data from PSK Reporter by Philip Gladstone. Live spots from mqtt.pskreporter.info by Tom Fanning M0LTE.';
+const PSK_KEEPALIVE_S        = 60;
+const PSK_STALL_MS           = 150 * 1000;       // nothing at all (not even a ping answer) this long = dead
+const PSK_HANDSHAKE_MS       = 20 * 1000;
+const PSK_RECONNECT_MIN_MS   = 5000;
+const PSK_RECONNECT_MAX_MS   = 2 * 60 * 1000;
+const PSK_STABLE_MS          = 2 * 60 * 1000;    // a connection that lasted this long resets the reconnect delay
+const PSK_WINDOW_MS          = 15 * 60 * 1000;   // stations heard this recently are kept
+const PSK_BROADCAST_MS       = 15 * 1000;        // browsers get one summary this often, never each report
+const PSK_PACKET_MAX_BYTES   = 64 * 1024;        // a larger MQTT packet is not a spot: drop the connection
+const PSK_CALLS_PER_BAND_MAX = 600;              // most recent stations sent to the browser per band
+const PSK_STATIONS_MAX       = 20000;            // stations kept in memory at most
+const PSK_FUTURE_LEEWAY_MS   = 2 * 60 * 1000;    // a report stamped later than this is not believed
 
 // DMR activity: BrandMeister's public "last heard" stream (socket.io over WebSocket — the feed its
 // own Hoseline web player uses). Opened only while a browser is showing the DMR tab. Do NOT fetch
@@ -418,6 +447,7 @@ let seHeardTimer     = null;
 // Propagation data cache (HamQSL solar XML)
 let propData = null;
 const PROP_POLL_MS = 15 * 60 * 1000; // 15 minutes
+const PROP_BAND_CONDITIONS = ['Good', 'Fair', 'Poor'];   // the words the solar feed uses in its band forecast
 
 const MONTH_ABBR = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const MONTH_IDX   = {Jan:0,Feb:1,Mar:2,Apr:3,May:4,Jun:5,Jul:6,Aug:7,Sep:8,Oct:9,Nov:10,Dec:11};
@@ -2017,6 +2047,7 @@ function saveSettings(next) {
   }
   writeFileAtomic(SETTINGS_FILE, text);
   savedSettings = next;
+  pskFollowHomeGrid();   // the live feed listens around the Home Grid
 }
 
 function loadSettings() {
@@ -2906,8 +2937,27 @@ function parsePropXml(xml) {
     aIndex: num('aindex',    v => parseInt(v, 10)),
     kIndex: num('kindex',    parseFloat),
     xRay:   xmlVal(xml, 'xray') || null,
+    bands:  parsePropBands(xml),
+    eSkip:  parsePropESkip(xml),
     fetched: Date.now(),
   };
+}
+
+// The feed's own band forecast: { '80m-40m': { day: 'Good', night: 'Fair' }, '30m-20m': … }.
+// Only the three words the feed uses are accepted; a group or time it does not give is left out.
+function parsePropBands(xml) {
+  const bands = {};
+  for (const m of String(xml).matchAll(/<band\s+name="([^"]{1,20})"\s+time="(day|night)"\s*>\s*([A-Za-z]{1,10})\s*<\/band>/g)) {
+    if (!PROP_BAND_CONDITIONS.includes(m[3])) continue;
+    (bands[m[1]] = bands[m[1]] || {})[m[2]] = m[3];
+  }
+  return bands;
+}
+
+// The feed's 6-metre sporadic-E note for North America ("Band Closed", "50MHz ES"…), or null
+function parsePropESkip(xml) {
+  const m = /<phenomenon\s+name="E-Skip"\s+location="north_america"\s*>([^<]{1,40})<\/phenomenon>/.exec(String(xml));
+  return m ? m[1].trim() : null;
 }
 
 // Health of the solar feed, sent as `propagation_status` after every fetch and to new browsers:
@@ -3896,6 +3946,287 @@ function startSkccPolling() {
   keepFetching('skcc', pollSkccRoster, SKCC_ROSTER_POLL_MS, () => !!skccHealth.error);
 }
 
+// --- PSK Reporter live feed (band activity strip) ---
+// PSK Reporter collects what thousands of stations running FT8 and other digital modes are decoding
+// right now. Its live feed is an MQTT broker (mqtt.pskreporter.info). Spot On subscribes only to
+// reports from RECEIVERS in the Home Grid's 4-character square and the 8 squares around it, so the
+// band strip knows what is really being heard near the user, within seconds.
+//
+// Terms of the feed (read 2026-12-29 at mqtt.pskreporter.info) - keep to them:
+//  * One connection per user, filtered to the user's own area. Never subscribe to whole bands or
+//    to everything.
+//  * The client id starts with the program's name.
+//  * Reconnect gently: seconds at first, growing to a couple of minutes.
+//  * The credit line PSK_CREDIT must be shown to the user.
+// PSK Reporter's query API (retrieve.pskreporter.info) must not be asked more than once every five
+// minutes; Spot On does not use it at all.
+//
+// The feed is read-only and needs no login. The only MQTT packets used are CONNECT, SUBSCRIBE,
+// PINGREQ and DISCONNECT out; CONNACK, SUBACK, PUBLISH and PINGRESP in (MQTT 3.1.1).
+// openPskStream is the only outbound MQTT connection.
+
+const MQTT_CONNECT = 0x10, MQTT_CONNACK = 0x20, MQTT_PUBLISH = 0x30, MQTT_SUBSCRIBE = 0x82,
+      MQTT_SUBACK = 0x90, MQTT_PINGREQ = 0xC0, MQTT_PINGRESP = 0xD0, MQTT_DISCONNECT = 0xE0;
+const MQTT_SUBACK_REFUSED = 0x80;
+const MQTT_LENGTH_MAX_BYTES = 4;
+const GRID_FIELDS = 'ABCDEFGHIJKLMNOPQR';
+const GRID_CELLS_PER_AXIS = GRID_FIELDS.length * 10;   // 180 squares east-west and north-south
+
+let pskSocket         = null;
+let pskReconnectTimer = null;
+let pskPingTimer      = null;
+let pskStallTimer     = null;
+let pskBroadcastTimer = null;
+let pskReconnectDelay = PSK_RECONNECT_MIN_MS;
+let pskStarted        = false;   // true once the server is listening (see startBackgroundFetches)
+let pskSquares        = [];      // the grid squares subscribed to
+let pskStations       = new Map();   // band -> Map(callsign -> last heard, epoch ms)
+let pskStationCount   = 0;
+let pskUnreadable     = 0;       // reports that could not be used, since the server started
+let pskReports        = 0;       // reports used, since the server started
+const pskHealth       = { status: 'IDLE', error: null, since: 0 };   // since: when the feed last became OK
+const PSK_BAND_NAMES  = new Set(BANDS.map(b => b[2]));
+
+// The 4-character square of a grid and the 8 squares around it (fewer at the poles)
+function pskSquaresFor(grid) {
+  const g = String(grid || '').trim().toUpperCase();
+  if (!SETUP_GRID_RE.test(g)) return [];
+  const lon = GRID_FIELDS.indexOf(g[0]) * 10 + Number(g[2]);
+  const lat = GRID_FIELDS.indexOf(g[1]) * 10 + Number(g[3]);
+  const squares = [];
+  for (let dLat = -1; dLat <= 1; dLat++) {
+    const la = lat + dLat;
+    if (la < 0 || la >= GRID_CELLS_PER_AXIS) continue;
+    for (let dLon = -1; dLon <= 1; dLon++) {
+      const lo = (lon + dLon + GRID_CELLS_PER_AXIS) % GRID_CELLS_PER_AXIS;   // east-west wraps round
+      squares.push(GRID_FIELDS[Math.floor(lo / 10)] + GRID_FIELDS[Math.floor(la / 10)] + (lo % 10) + (la % 10));
+    }
+  }
+  return squares;
+}
+
+function mqttString(text) {
+  const body = Buffer.from(text, 'utf8');
+  const len = Buffer.alloc(2);
+  len.writeUInt16BE(body.length);
+  return Buffer.concat([len, body]);
+}
+
+function mqttPacket(type, body) {
+  const lenBytes = [];
+  let n = body.length;
+  do {
+    let b = n % 128;
+    n = Math.floor(n / 128);
+    if (n > 0) b |= 0x80;
+    lenBytes.push(b);
+  } while (n > 0);
+  return Buffer.concat([Buffer.from([type, ...lenBytes]), body]);
+}
+
+// Takes complete packets off the front of buf. Returns { packets: [{ type, body }], rest }.
+// Throws when a packet is longer than PSK_PACKET_MAX_BYTES or its length cannot be read.
+function mqttSplit(buf) {
+  const packets = [];
+  let at = 0;
+  for (;;) {
+    if (buf.length - at < 2) break;
+    let len = 0, used = 0, done = false;
+    while (at + 1 + used < buf.length && used < MQTT_LENGTH_MAX_BYTES) {
+      const b = buf[at + 1 + used];
+      len += (b & 0x7F) * Math.pow(128, used);
+      used++;
+      if (!(b & 0x80)) { done = true; break; }
+    }
+    if (!done) {
+      if (used >= MQTT_LENGTH_MAX_BYTES) throw new Error('The live feed sent something that is not the expected data');
+      break;   // the length itself has not all arrived yet
+    }
+    if (len > PSK_PACKET_MAX_BYTES) throw new Error('The live feed sent something that is not the expected data');
+    const start = at + 1 + used;
+    if (buf.length < start + len) break;
+    packets.push({ type: buf[at], body: buf.subarray(start, start + len) });
+    at = start + len;
+  }
+  return { packets, rest: buf.subarray(at) };
+}
+
+// One report: { band, call, at } or null when it cannot be used
+function parsePskReport(body, flags, now) {
+  if (body.length < 2) return null;
+  const topicLen = body.readUInt16BE(0);
+  let at = 2 + topicLen;
+  if (flags & 0x06) at += 2;   // a message id follows the topic when the quality-of-service is not 0
+  if (at > body.length) return null;
+  let msg;
+  try { msg = JSON.parse(body.subarray(at).toString('utf8')); }
+  catch (e) { return null; }   // counted by the caller as unreadable
+  if (!msg || typeof msg !== 'object') return null;
+  const band = String(msg.b || '').toLowerCase();
+  const call = String(msg.sc || '').toUpperCase();
+  const sec  = Number(msg.t_tx || msg.t);
+  if (!PSK_BAND_NAMES.has(band) || !CALLSIGN_RE.test(call) || !Number.isFinite(sec)) return null;
+  const heardAt = sec * 1000;
+  if (heardAt > now + PSK_FUTURE_LEEWAY_MS || heardAt < now - PSK_WINDOW_MS) return null;
+  return { band, call, at: Math.min(heardAt, now) };
+}
+
+function notePskReport(r) {
+  let calls = pskStations.get(r.band);
+  if (!calls) { calls = new Map(); pskStations.set(r.band, calls); }
+  const before = calls.get(r.call);
+  if (before === undefined) {
+    if (pskStationCount >= PSK_STATIONS_MAX) return;   // full until the next clean-up; a busy day cannot grow memory
+    pskStationCount++;
+  }
+  if (before === undefined || r.at > before) calls.set(r.call, r.at);
+  pskReports++;
+}
+
+function prunePskStations(now) {
+  for (const [band, calls] of pskStations) {
+    for (const [call, at] of calls) {
+      if (now - at > PSK_WINDOW_MS) { calls.delete(call); pskStationCount--; }
+    }
+    if (!calls.size) pskStations.delete(band);
+  }
+}
+
+function pskPayload() {
+  const now = Date.now();
+  prunePskStations(now);
+  const bands = {};
+  for (const [band, calls] of pskStations) {
+    const recent = [...calls.entries()].sort((x, y) => y[1] - x[1]).slice(0, PSK_CALLS_PER_BAND_MAX);
+    bands[band] = { count: calls.size, calls: recent.map(([call]) => call) };
+  }
+  return {
+    at: now,
+    health: { status: pskHealth.status, error: pskHealth.error, since: pskHealth.since },
+    squares: pskSquares,
+    windowMinutes: PSK_WINDOW_MS / 60000,
+    bands,
+    credit: PSK_CREDIT,
+  };
+}
+
+function broadcastPsk() { broadcast({ type: 'psk_activity', data: pskPayload() }); }
+
+function setPskHealth(status, error = null) {
+  const was = pskHealth.status;
+  Object.assign(pskHealth, { status, error, since: status === 'OK' ? (was === 'OK' ? pskHealth.since : Date.now()) : 0 });
+  broadcastPsk();
+}
+
+function clearPskTimers() {
+  clearTimeout(pskReconnectTimer); pskReconnectTimer = null;
+  clearInterval(pskPingTimer);     pskPingTimer = null;
+  clearTimeout(pskStallTimer);     pskStallTimer = null;
+}
+
+// Close the connection and forget it. Its handlers check pskSocket, so a closed one does nothing more.
+function closePskStream() {
+  clearPskTimers();
+  const sock = pskSocket;
+  pskSocket = null;
+  if (sock) {
+    if (!sock.destroyed) { sock.end(mqttPacket(MQTT_DISCONNECT, Buffer.alloc(0))); sock.destroy(); }
+  }
+}
+
+function pskLost(why) {
+  if (!pskSocket && !pskReconnectTimer && pskHealth.status === 'IDLE') return;
+  const lasted = pskHealth.status === 'OK' && Date.now() - pskHealth.since >= PSK_STABLE_MS;
+  closePskStream();
+  if (lasted) pskReconnectDelay = PSK_RECONNECT_MIN_MS;
+  const wait = pskReconnectDelay;
+  pskReconnectDelay = Math.min(pskReconnectDelay * 2, PSK_RECONNECT_MAX_MS);
+  const text = `${why}. Trying again in ${formatDelay(wait)}.`;
+  console.error(`[psk] live feed lost: ${text}`);
+  httpLog('PSK Reporter', `PSK Reporter live feed: ${text}`);
+  setPskHealth('DOWN', text);
+  pskReconnectTimer = setTimeout(() => { pskReconnectTimer = null; openPskStream(); }, wait);
+}
+
+function openPskStream() {
+  closePskStream();
+  if (!pskSquares.length) return;
+  setPskHealth('CONNECTING');
+  const clientId = `${PSK_CLIENT_NAME}-${crypto.randomBytes(6).toString('hex')}`;
+  const sock = PSK_TLS ? tls.connect({ host: PSK_HOST, port: PSK_PORT, servername: PSK_HOST })
+                       : net.connect({ host: PSK_HOST, port: PSK_PORT });
+  pskSocket = sock;
+  const mine = () => pskSocket === sock;
+  let pending = Buffer.alloc(0);
+  let subscribed = false;
+  const lost = why => { if (mine()) pskLost(why); };
+  const watch = (ms, why) => {
+    clearTimeout(pskStallTimer);
+    pskStallTimer = setTimeout(() => lost(why), ms);
+  };
+  watch(PSK_HANDSHAKE_MS, 'The live feed did not answer in time');
+
+  sock.once(PSK_TLS ? 'secureConnect' : 'connect', () => {
+    if (!mine()) return;
+    sock.setNoDelay(true);
+    const keep = Buffer.alloc(2);
+    keep.writeUInt16BE(PSK_KEEPALIVE_S);
+    // Protocol "MQTT" level 4 (3.1.1), clean session, no user name or password
+    sock.write(mqttPacket(MQTT_CONNECT, Buffer.concat([mqttString('MQTT'), Buffer.from([4, 0x02]), keep, mqttString(clientId)])));
+  });
+
+  sock.on('data', chunk => {
+    if (!mine()) return;
+    let split;
+    try { split = mqttSplit(pending.length ? Buffer.concat([pending, chunk]) : chunk); }
+    catch (e) { lost(e.message); return; }
+    pending = split.rest;
+    if (subscribed) watch(PSK_STALL_MS, 'The live feed went silent');
+    const now = Date.now();
+    for (const p of split.packets) {
+      const type = p.type & 0xF0;
+      if (type === MQTT_PUBLISH) {
+        const report = parsePskReport(p.body, p.type & 0x0F, now);
+        if (report) notePskReport(report); else pskUnreadable++;
+      } else if (type === MQTT_CONNACK) {
+        if (p.body.length < 2 || p.body[1] !== 0) { lost('The live feed refused the connection'); return; }
+        const topics = pskSquares.map(sq => Buffer.concat([mqttString(`${PSK_TOPIC_PREFIX}/+/+/+/+/+/${sq}/#`), Buffer.from([0])]));
+        sock.write(mqttPacket(MQTT_SUBSCRIBE, Buffer.concat([Buffer.from([0, 1]), ...topics])));
+      } else if (type === MQTT_SUBACK) {
+        if (p.body.subarray(2).includes(MQTT_SUBACK_REFUSED)) { lost('The live feed refused the request for reports from your area'); return; }
+        subscribed = true;
+        watch(PSK_STALL_MS, 'The live feed went silent');
+        pskPingTimer = setInterval(() => { if (mine()) sock.write(mqttPacket(MQTT_PINGREQ, Buffer.alloc(0))); }, PSK_KEEPALIVE_S * 500);
+        setPskHealth('OK');
+        httpLog('PSK Reporter', `PSK Reporter live feed connected: stations heard by receivers in ${pskSquares.join(', ')}. ${PSK_CREDIT}`);
+      }
+      // PINGRESP and anything else: arriving at all is what the stall watch needs
+    }
+  });
+  sock.on('error', e => lost(plainNetError(e, 'the live feed')));
+  sock.on('close', () => lost('The connection was dropped'));
+}
+
+// Called when settings are saved: follow a changed Home Grid
+function pskFollowHomeGrid() {
+  if (!pskStarted) return;
+  const squares = pskSquaresFor(savedSettings && savedSettings[SETTING_HOME_GRID]);
+  if (squares.join() === pskSquares.join()) return;
+  pskSquares = squares;
+  pskStations = new Map();   // what was heard around the old grid says nothing about the new one
+  pskStationCount = 0;
+  pskReconnectDelay = PSK_RECONNECT_MIN_MS;
+  if (squares.length) { openPskStream(); return; }
+  closePskStream();
+  setPskHealth('IDLE');
+}
+
+function startPskFeed() {
+  pskStarted = true;
+  pskBroadcastTimer = setInterval(broadcastPsk, PSK_BROADCAST_MS);
+  pskFollowHomeGrid();
+}
+
 // --- DMR activity (BrandMeister last-heard stream) ---
 // The stream carries every transmission on the network (about 20 messages a second). The server
 // keeps only group voice calls: who is talking now, and finished transmissions from the last
@@ -4265,6 +4596,7 @@ wss.on('connection', (ws) => {
   if (newsHealth.size)                               send('news_refresh', newsPayload());
   if (contestHealth.status !== 'LOADING')            send('contests_refresh', contestsPayload());
   send('skcc_status', skccPayload());    // always: the SKCC tab needs its links and the roster's state
+  send('psk_activity', pskPayload());    // always: the band strip shows whether the live feed is working
 
   ws.on('message', (raw) => {
     let msg;
@@ -4293,6 +4625,7 @@ function startBackgroundFetches() {
   startNewsPolling();
   startContestPolling();
   startSkccPolling();
+  startPskFeed();
 }
 
 server.on('error', (e) => {

@@ -15,12 +15,21 @@ things are sent out so that Spot On can work:
  * If you turn on QRZ lookups, your QRZ username and password go
    to QRZ.com, and each callsign you look up is sent there too.
  * A park you click on is looked up at pota.app.
+ * If you typed a Home Grid Square, the first four characters
+   of it and of the eight squares around it (for example FN20)
+   are sent to PSK Reporter, so the band strip can show what
+   is being heard near you right now. Your callsign is not
+   sent there.
  * The tabs load their lists (spots, special events, nets, news,
    contests, band conditions, DMR activity, the SKCC member
    list) from the websites
    named on each tab.
 
 Nothing else you type leaves your PC.
+
+The live band activity comes from PSK Reporter:
+Data from PSK Reporter by Philip Gladstone. Live spots from
+mqtt.pskreporter.info by Tom Fanning M0LTE.
 
 
 IF YOU INSTALLED SPOT ON WITH ITS SETUP PROGRAM
