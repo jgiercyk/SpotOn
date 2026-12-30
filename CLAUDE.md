@@ -28,6 +28,7 @@ Current goals:
 * Show this week's contests (on now / coming up) with a rules link for each.
 * Show live DMR activity on the BrandMeister network (talking now, busiest talkgroups) with a Listen link for each talkgroup.
 * Show Straight Key Century Club (SKCC) activity: members heard on CW, the January K3Y chart, and the club's events.
+* Teach something small all the time: the lesson bar ("Every day's a school day").
 
 ---
 
@@ -138,6 +139,8 @@ Established by the boilerplate audit. Keep new code inside these lines.
 Header: Configure | Connect | Disconnect | [Dupe Mode ☐] [Dupe Panel] | Connected
 
 Clock bar: UTC clock | Local clock | Search All [input ✕] [Search]
+
+Bottom of the window: the lesson bar — EVERY DAY'S A SCHOOL DAY | a short lesson (see Lesson Bar)
 
 Clock bar: UTC clock | Local clock | Solar SSN {n} | SFI {n} | A {n} | Kp {n} | X-Ray {class} | Search All [input ✕] [Search]
 
@@ -454,7 +457,7 @@ Configure has a **Get from QRZ** button next to Home Grid. A QRZ lookup never ov
 
 **Buttons.** **Save and Close** validates every field first and saves nothing unless all are valid; the first problem is shown in red beside its field, with "Nothing was saved yet — please correct the line shown in red." **Cancel** closes without saving and undoes source-list edits made while open (`cfgSourcesSnapshot`). A click outside the dialog is Cancel (only when the press also started on the backdrop, so releasing a text selection outside does not discard changes). The button row is sticky at the bottom while the dialog scrolls.
 
-**Escape** closes only what is open, one thing per press, topmost first: Configure (the source edit panel first, then Configure as Cancel), the Field Day clear confirmation, the Skimmer DB overlay, the Special Events popup, the net popup, the QRZ popup, the park popup, the Dupe Panel. With nothing open it does nothing — it must never save Configure's fields. The favorite-net form handles its own Escape.
+**Escape** closes only what is open, one thing per press, topmost first: Configure (the source edit panel first, then Configure as Cancel), the Field Day clear confirmation, the Skimmer DB overlay, the lesson card, the Special Events popup, the net popup, the QRZ popup, the park popup, the Dupe Panel. With nothing open it does nothing — it must never save Configure's fields. The favorite-net form handles its own Escape.
 
 **Validated fields.** Login Callsign: `CALLSIGN_RE` (same rule as the server) and required — Save and Close with it empty is refused with "Spot On needs your callsign to connect. Type it here, e.g. W1AW — or press Cancel to close without saving." Home Callsign: `CALLSIGN_RE`, blank allowed. RBN favorite skimmers (split on lines, spaces and commas, upper-cased, repeats dropped): each must look like a skimmer call (`RBN_FAVORITE_RE`: 3–12 letters and digits with at least one of each, optional `-N`), at most `RBN_FAVORITES_MAX` (50); a bad entry is named (cut short) in the message under the box, and `loadRbnFavorites` applies the same rule to the saved list. Home Grid: `GRID_RE`. Time Zone: see Clocks. QRZ and HRD sections: see their sections; the server's refusal text is shown as is.
 
@@ -1148,6 +1151,16 @@ Tab ID: `skcc`. Label: `SKCC`. Participates in custom tab ordering. The Straight
 
 - WS message `skcc_status` `{ health: { status, lastRefresh, members, error }, siteName, siteUrl, skedUrl, k3yUrl, eventUrls }` — sent to every new browser and after each roster fetch.
 - Not built: award progress from the HRD log (Centurion / Tribune / Senator counts), the K3Y operator schedule, other club events (SKSA, QSO Party, Slow Speed Saunter, Brag).
+
+## Lesson Bar
+
+"Every day's a school day" is Spot On's motto (`SCHOOL_MOTTO`): the program should always be teaching its user something small. Keep the wording exactly.
+
+* **The bar** (`#schoolBar`, `renderSchoolBar`): a thin row at the very bottom of the window, on every tab — the motto, a lesson's title, and its text cut with an ellipsis where the window is narrow. It is the last item in the page's column, so it takes its height from the tab area and never moves anything above it.
+* **A new lesson at every tab change** (`schoolAdvance`, called by `switchTab` when the tab really changes, and once when the page opens). Lessons are picked at random but dealt like a shuffled pack (`schoolDeal`): every lesson is shown once before any comes round again, and a new pack never starts with the lesson just shown. The bar's height and width never change, so a new lesson moves nothing.
+* **The card** (`#schoolCard`, `showSchoolCard`): a click on the bar opens the lesson in full, with **Previous** (back along the lessons already shown, `schoolTrail`, up to `SCHOOL_TRAIL_MAX`) and **Another one**. It closes with ✕, Escape (it is first in the Escape order after the overlays), a click anywhere else, or a second click on the bar.
+* **The lessons** (`SCHOOL_LESSONS`, `[title, text]`): a fixed list in index.html — nothing is fetched, nothing is saved, so each start of Spot On shuffles afresh.
+* **Writing lessons:** one idea each, a title and two or three plain sentences (about 220 characters at most), true and checkable, friendly to a newcomer without talking down to an old hand. Where it fits, tie the lesson to something on screen (the solar numbers, the band strip, a tab). Do not use the term for an operator who has died, or its prosign.
 
 ## SOTA Removed
 

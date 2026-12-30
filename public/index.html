@@ -124,6 +124,21 @@
   .band-mark.band-some    { color: #ffb74d; }
   .band-mark.band-dead    { color: #ff5a5a; }
   .band-mark.band-unknown { color: #8f9bb0; cursor: default; }
+
+  /* The lesson bar: a thin bar at the bottom of the window, and the card it opens */
+  #schoolBar { flex: 0 0 auto; display: flex; align-items: baseline; gap: 10px; padding: 7px 14px; background: #171a2b; border-top: 2px solid #3a5a8a; font-size: 14px; cursor: pointer; white-space: nowrap; overflow: hidden; }
+  #schoolBar:hover { background: #1e2438; }
+  #schoolBar .school-motto { color: #ffd08a; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; flex: 0 0 auto; }
+  #schoolBar .school-title { color: #ffffff; font-weight: 700; flex: 0 0 auto; }
+  #schoolBar .school-text  { color: #bfc7d5; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #schoolCard { display: none; position: fixed; left: 50%; bottom: 48px; transform: translateX(-50%); width: min(600px, calc(100vw - 24px)); background: #1a1a2e; border: 1px solid #3a4a6a; border-radius: 6px; padding: 14px 16px; z-index: 900; box-shadow: 0 6px 24px rgba(0,0,0,0.6); }
+  #schoolCard .school-card-motto { color: #ffd08a; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+  #schoolCard .school-card-close { float: right; cursor: pointer; color: #8f9bb0; font-size: 16px; line-height: 1; }
+  #schoolCard .school-card-close:hover { color: #e6e6e6; }
+  #schoolCard h3 { margin: 8px 0 6px; font-size: 17px; color: #e6e6e6; }
+  #schoolCard p  { margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: #e6e6e6; }
+  #schoolCard .school-card-foot { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #bfc7d5; }
+  #schoolCard .school-card-foot span { flex: 1; }
   /* PSK Reporter live feed mark: green = live, struck through = not live (the tooltip says why) */
   .band-psk { padding: 1px 3px; letter-spacing: 0.06em; cursor: help; color: #8f9bb0; }
   .band-psk.psk-ok   { color: #22cc66; }
@@ -2013,6 +2028,9 @@
   </div>
 </div>
 
+<div id="schoolBar" title="Something to learn. Click to read it in full, or to see another."></div>
+<div id="schoolCard"></div>
+
 <script>
   // --- Constants ---
 
@@ -2600,6 +2618,7 @@
   // --- Tabs ---
 
   function switchTab(tab) {
+    if (tab !== currentTab) schoolAdvance();   // a new lesson in the bar at the bottom with every change of tab
     currentTab = tab;
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
     const show = (id, vis) => {
@@ -3898,6 +3917,188 @@
   // First drawn once the whole script has run: it reads settings whose rules are defined further down
   setTimeout(renderBandStrip, 0);
   setInterval(renderBandStrip, BAND_STRIP_REFRESH_MS);
+
+  // --- Every day's a school day: a short lesson in the bar at the bottom ---
+  // A fixed list. A different lesson, picked at random, is shown each time the user changes tab
+  // (and when the page opens). Lessons are dealt like a shuffled pack: every one is shown once
+  // before any comes round again. Nothing is fetched and nothing is saved. Each entry is [title, text].
+  const SCHOOL_MOTTO = "Every day's a school day";
+  const SCHOOL_TRAIL_MAX = 200;        // how many lessons back the Previous button can go
+  const SCHOOL_LESSONS = [["What \"73\" means","It means \"best regards\". It comes from the number codes telegraph operators used in the 1850s. It is already complete as it stands: say \"73\", not \"73s\"."],
+    ["Why 40 meters opens at night","By day the sun charges a low layer of the ionosphere, the D layer, which soaks up signals on the lower bands. At sunset it fades within minutes, and 40, 80 and 160 meters start reaching far."],
+    ["SFI: the solar flux number","The Solar Flux Index measures the sun's radio noise at a wavelength of 10.7 cm. Higher means a better-charged ionosphere. Above about 100, the higher bands (15, 12 and 10 meters) tend to come alive."],
+    ["Kp: how calm the Earth's magnetic field is","Kp runs from 0 to 9 and is updated every three hours. 0 to 3 is quiet. At 5 and above there is a geomagnetic storm: signals crossing the polar regions weaken and flutter."],
+    ["The A index","A daily figure for geomagnetic activity, worked out from the eight three-hour K readings of the day. Under 8 is quiet; over 30 is a storm. Low A and low K together usually mean steady HF bands."],
+    ["Sunspots and the 11-year cycle","More sunspots mean more ultraviolet light from the sun and a stronger ionosphere. The count rises and falls over about 11 years. The current cycle, number 25, began in December 2019."],
+    ["Solar flares: A, B, C, M, X","Flares are graded by their X-ray strength. Each letter is ten times stronger than the one before. A large M or X flare can black out HF on the sunlit side of the Earth for minutes to an hour."],
+    ["The grey line","The grey line is the band of twilight that circles the Earth. Along it the absorbing D layer has gone but the reflecting F layer remains, so low-band signals can travel remarkable distances around your sunrise and sunset."],
+    ["The skip zone","A signal bent back by the ionosphere comes down hundreds of miles away. Stations closer than that, but beyond ground-wave range, hear nothing. That quiet ring around you is the skip zone."],
+    ["MUF: maximum usable frequency","The highest frequency the ionosphere will bend back to Earth between two places. Above it the signal goes out into space. The MUF rises by day and with high solar flux, and falls at night."],
+    ["Sporadic E","Small, dense clouds of ionization form about 60 miles up, mostly in late spring and summer, with a smaller season in December. They open 6 and 10 meters for hops of up to about 1,400 miles, with strong signals."],
+    ["What FT8 is","A digital mode released in 2017 by Joe Taylor, K1JT, and Steve Franke, K9AN. Stations take turns in 15-second slots. It decodes signals far too weak to hear, which is why it shows a band is open before voices do."],
+    ["FT4, the fast cousin","FT4 uses 7.5-second turns, twice as fast as FT8. The price is that signals must be a few decibels stronger. It was designed for contests."],
+    ["Why FT8 signal reports are negative","The report compares your signal with the noise in a 2,500 Hz slice of the band. An FT8 signal is only about 50 Hz wide, so it can be well below that noise and still decode. \"-15\" is a good, solid signal."],
+    ["The Reverse Beacon Network","A worldwide set of automatic receivers called skimmers. They decode every CW signal they hear and post who it was, how strong and how fast. Call CQ on CW and within seconds you can see where you are being heard."],
+    ["PSK Reporter","Started in 2008 by Philip Gladstone, N1DQ. Programs such as WSJT-X report, automatically, every station they decode. Thousands of receivers add up to a live picture of which bands are open, and to where."],
+    ["The DX cluster","A network where operators type in what they hear, called a spot, for everyone else to see. It grew from the PacketCluster program written by Dick Newell, AK1A, in the late 1980s."],
+    ["How to read a spot","A spot gives the frequency, the station heard (the DX), a short comment, the time in UTC, and who reported it (the spotter). Remember the spotter heard it from where they are, which may not be where you are."],
+    ["An old spot is only a hint","A station spotted twenty minutes ago may have moved or gone. Sort by age and trust the newest. Spot On's Age column counts from the spot's own time, not from when it arrived."],
+    ["UTC: one clock for the world","Radio amateurs keep their logs in Coordinated Universal Time. It has no daylight saving and is the same everywhere, so both ends of a contact agree on the time and the date."],
+    ["Why UTC is called \"Zulu\"","Each time zone has a letter, and the zone at zero degrees longitude is Z. In the phonetic alphabet Z is \"Zulu\". So 1800Z and 1800 UTC are the same moment."],
+    ["Grid squares","The Maidenhead locator is named after the English town where it was agreed in 1980. Four characters, such as FN20, mark a box two degrees of longitude wide and one degree of latitude tall."],
+    ["Parks on the Air","In POTA, an activator sets up in a park and hunters try to contact them. An activation counts when the activator makes ten contacts from the park in one UTC day."],
+    ["The Straight Key Century Club","SKCC was founded in 2006 for people who send Morse by hand: with a straight key, a bug or a sideswiper. Membership is free and your number is yours for life."],
+    ["SKCC ranks: C, T and S","A letter after an SKCC number shows a rank earned on the air. C is Centurion, for contacting 100 members. T is Tribune and S is Senator, each earned by contacting more and more members who hold a rank themselves."],
+    ["K3Y, the January event","Each January the SKCC celebrates its birthday with the special callsign K3Y. Operators sign K3Y/0 through K3Y/9, one for each US call area, and collecting all ten is called a sweep."],
+    ["The 13 Colonies event","Every year around the Fourth of July, one special station is on the air for each of the original thirteen colonies, K2A through K2M, plus bonus stations in Philadelphia, Great Britain and France."],
+    ["Field Day","ARRL Field Day has been held since 1933, on the fourth full weekend of June. Clubs set up in parks and fields on emergency power to practise, to show the public, and for the fun of it."],
+    ["Reading a Field Day exchange","In \"3A ENY\", 3 is the number of transmitters, A means a club or group running portable on emergency power, and ENY is the ARRL section: Eastern New York."],
+    ["One-by-one callsigns","A callsign such as W1A or K2M, with one letter, one digit and one letter, is a special event call. In the United States it is lent out for a short event, for up to fifteen days."],
+    ["QTH, QSO, QSL","Three Q-codes heard every day. QTH is your location. A QSO is a contact. QSL means \"I confirm\", and is also the name of the card or electronic record that confirms a contact."],
+    ["QRM and QRN","Both mean interference. QRM is man-made: other stations. QRN is natural: static crashes from lightning. One way to remember: M for man-made, N for nature."],
+    ["QRP and QRO","QRP is low power: 5 watts or less on CW, 10 watts or less on voice. QRO is high power. A QRP signal on a good band can cross an ocean."],
+    ["QSY, QRX, QRT","QSY means change frequency. QRX means wait, stand by. QRT means \"I am closing my station for now\"."],
+    ["QRS and QRQ","On CW, QRS asks the other station to send more slowly, and QRQ to send faster. Asking for QRS is good manners, never a weakness, and a good operator always slows down."],
+    ["QRL? before you transmit","On CW, sending \"QRL?\" asks \"is this frequency in use?\". On voice you simply ask it in words. Listen first, ask, listen again, then call."],
+    ["QSB: fading","QSB is the slow rise and fall of a signal as the ionosphere shifts. If a station fades away, wait a few seconds: it often comes back."],
+    ["\"QRZ?\"","On the air, \"QRZ?\" means \"who is calling me?\". It is the right thing to send when you heard someone call but missed the callsign. The callsign lookup web site borrowed its name from it."],
+    ["CQ","CQ is a general call to any station. Telegraph operators used it to mean \"all stations\" long before radio. Many people remember it as \"seek you\"."],
+    ["DX","DX is telegraph shorthand for distance. On HF it usually means a station in another country or continent; on VHF, a hundred miles can be good DX."],
+    ["The RST report","Readability 1 to 5, Strength 1 to 9, and on CW, Tone 1 to 9. \"59\" is a perfectly readable, strong voice signal; \"599\" is the same on CW."],
+    ["What an S-unit is","By convention each S-unit is 6 decibels, which is four times the power. S9 on HF is defined as 50 microvolts at the receiver's antenna socket. Few S-meters follow this exactly."],
+    ["Decibels in one minute","Three decibels is double the power. Ten decibels is ten times. Going from 100 watts to 1,000 watts is 10 dB, which is less than two S-units at the other end."],
+    ["Working split","A rare station often transmits on one frequency and listens on another, usually a little higher: \"up 5\". Call where it listens, never on the frequency where it transmits."],
+    ["The pileup","When many stations call one station at once, that is a pileup. Listen until you know who the station is answering and where it is listening, then give your full callsign once."],
+    ["\"UP\" in a spot comment","A comment such as \"UP 2\" or \"QSX 7.165\" tells you the station is listening on a different frequency from the one it transmits on. Set your radio to split before calling."],
+    ["Long path","A signal can reach you the long way round the globe, opposite to the direct bearing. On 20 meters around sunrise and sunset, the long path to the far side of the world is sometimes better than the short one."],
+    ["Where to point","The shortest path on a globe is a great circle, and it surprises people. From the eastern United States, Europe is to the northeast and Japan is north-northwest, over Alaska."],
+    ["Lower sideband, upper sideband","By long custom, voice uses lower sideband below 10 MHz (160, 80 and 40 meters) and upper sideband above it. Digital modes use upper sideband on every band."],
+    ["The WARC bands","30, 17 and 12 meters were given to amateurs at the World Administrative Radio Conference of 1979. By agreement there are no contests on them, so they are a refuge on busy weekends."],
+    ["160 meters: the top band","The lowest HF band, just above the AM broadcast band. It works best on long winter nights, when there is the most darkness and the least thunderstorm static."],
+    ["80 meters","A night-time band for contacts out to several hundred miles, and across oceans in winter darkness. The voice end, 3.6 to 4.0 MHz in the United States, is often called 75 meters."],
+    ["40 meters","The band that is always doing something. By day it covers a few hundred miles; at night it opens across continents and oceans."],
+    ["30 meters","A narrow band, 10.100 to 10.150 MHz, for CW and digital modes only. In the United States the limit there is 200 watts. It is often open both day and night."],
+    ["20 meters","The workhorse of long-distance radio. In most years it is open to somewhere in the world during every daylight hour, and often well into the night."],
+    ["17 meters","A small, friendly band at 18.068 to 18.168 MHz. It behaves much like 20 meters with less crowding, and it has no contests."],
+    ["15 meters","A daytime long-distance band. When the solar flux is high it is superb, with strong signals and small antennas; near the bottom of the solar cycle it can be silent for days."],
+    ["12 meters","24.890 to 24.990 MHz. It sits between 15 and 10 meters in behaviour, and is often open when people assume it is not. Check the band strip."],
+    ["10 meters","The widest HF band, 28.0 to 29.7 MHz. When the sun is active, a few watts and a simple antenna reach the whole world. In summer it also opens by sporadic E."],
+    ["6 meters: the magic band","Usually a local band, 6 meters opens without warning over hundreds or thousands of miles, mostly in early summer. That unpredictability gave it its nickname."],
+    ["2 meters and 70 centimeters","The bands of handheld radios and repeaters. 146.52 MHz is the national FM calling frequency on 2 meters in the United States; on 70 cm it is 446.00 MHz."],
+    ["How a repeater works","A repeater listens on one frequency and re-transmits what it hears on another, from a high place. On 2 meters the two are usually 600 kHz apart; on 70 cm, 5 MHz."],
+    ["What DMR is","Digital Mobile Radio turns your voice into data. One channel carries two conversations by taking turns many times a second, in two \"time slots\". Repeaters are linked worldwide over the internet."],
+    ["DMR talkgroups","A talkgroup is like a shared room that many repeaters and hotspots can join. On the BrandMeister network, 91 is Worldwide, 93 is North America and 3100 is the United States."],
+    ["What a net is","A net is an on-air meeting at a set time and frequency. One operator, the net control station, calls for check-ins and decides who speaks next. To join, wait for the call for check-ins and give your callsign."],
+    ["Contest exchanges","In a contest each station passes a short piece of information, the exchange: often a signal report and a zone, state or serial number. Every contest has its own; the rules link tells you which."],
+    ["What a dupe is","In a contest you get credit for a station only once on each band, and sometimes once per mode. A second contact is a duplicate, a \"dupe\", and earns nothing."],
+    ["Morse speed and the word PARIS","Words per minute are measured with the word PARIS, which is exactly 50 dot-lengths long including its spaces. At 20 words per minute, one dot lasts 60 thousandths of a second."],
+    ["Farnsworth spacing","A way to learn Morse: each letter is sent at full speed, so you learn its sound, but with longer gaps between letters to give you time to think. The gaps shrink as you improve."],
+    ["The bug","A semi-automatic key. Push the paddle one way and a vibrating arm sends a string of dots by itself; dashes are made by hand the other way. Horace Martin's Vibroplex of 1904 made it famous."],
+    ["The sideswiper","Also called a cootie key. It moves side to side, and the operator makes every dot and dash by hand, alternating sides. It was invented to spare the wrist from the up-and-down motion of a straight key."],
+    ["CW prosigns","Prosigns are two letters run together as one. AR ends a message. BK invites a quick reply. KN means \"go ahead, only the station I am working\". BT marks a pause."],
+    ["Zero beat","To zero-beat a CW station is to tune so that your transmitter is on exactly its frequency. Most modern radios do it when the tone you hear matches the radio's sidetone pitch."],
+    ["SWR","Standing wave ratio shows how well the antenna system matches the radio. 1 to 1 is perfect. At 2 to 1 about 11 percent of the power is reflected, which is still perfectly usable."],
+    ["The half-wave dipole","The simplest good antenna: a wire cut in the middle and fed there. Its length in feet is about 468 divided by the frequency in MHz. For 7.1 MHz that is about 66 feet."],
+    ["Vertical antennas","A vertical sends its signal out low to the horizon in every direction, which is good for long distances. A ground-mounted one depends on wires laid out from its base, called radials."],
+    ["The Yagi","The familiar beam antenna, with one driven element and others that focus the signal, was described in Japan in 1926 by Shintaro Uda and Hidetsugu Yagi."],
+    ["dBi and dBd","Antenna gain is quoted against a reference. dBi compares with an imaginary antenna that radiates equally in all directions; dBd compares with a dipole. The dBi figure is always 2.15 larger."],
+    ["What a balun does","A dipole is balanced; coaxial cable is not. A balun (balanced to unbalanced) joins the two so that the cable's outer shield does not become part of the antenna."],
+    ["Coax loss","Every cable turns some power into heat. The loss grows with length and with frequency: a run that is harmless on 80 meters can waste half your power on 70 centimeters."],
+    ["The layers of the ionosphere","From the bottom: the D layer (about 40 to 55 miles up) absorbs low-band signals by day. The E layer is near 60 to 70 miles. The F layer, 100 to 250 miles up, does most long-distance bending."],
+    ["NVIS","Near Vertical Incidence Skywave. A low horizontal antenna on 80 or 40 meters sends the signal almost straight up, and it comes down all around you: solid coverage out to about 300 miles, with no skip zone."],
+    ["Ground wave and sky wave","Ground wave follows the Earth's surface and fades within tens of miles on HF. Sky wave is bent back by the ionosphere and comes down far away. Most HF contacts are sky wave."],
+    ["Aurora on the radio","During a geomagnetic storm, VHF signals can bounce off the aurora. Voices sound hoarse and whispery and CW turns into a hiss, but contacts of hundreds of miles become possible on 6 and 2 meters."],
+    ["Meteor scatter","A meteor burning up leaves a trail of ionized air that reflects VHF signals for a fraction of a second to a few seconds. Digital modes such as MSK144 make contacts from those brief bursts."],
+    ["Moonbounce","Earth-Moon-Earth contacts reflect signals off the Moon. The round trip is about half a million miles, and you can hear your own echo about two and a half seconds after you stop sending."],
+    ["The first amateur satellite","OSCAR 1 was built by radio amateurs in California and launched on December 12, 1961. It sent \"HI\" in Morse code for about three weeks."],
+    ["Hams in orbit","The International Space Station has an amateur station. Its United States callsign is NA1SS, and many astronauts hold licences. It also carries a repeater that anyone with a handheld radio can use as it passes over."],
+    ["United States callsigns","A United States amateur callsign begins with W, K, N, or AA through AL. The digit once showed the region where the licence was issued; today you may keep your call when you move."],
+    ["Prefixes of the world","The start of a callsign tells you the country. G is England, DL Germany, F France, I Italy, EA Spain, JA Japan, VE Canada, VK Australia, ZL New Zealand, PY Brazil."],
+    ["/P, /M, /MM","An ending after a slash says how a station is operating. /P is portable, /M mobile in a vehicle, /MM maritime mobile on a ship at sea, /AM aeronautical mobile, /QRP low power."],
+    ["DXCC","The best-known award in amateur radio: confirm contacts with 100 different \"entities\". There are 340 on the current list. Not every entity is a country: Alaska and Hawaii each count separately."],
+    ["Worked All States","WAS is the ARRL award for confirming a contact with every one of the fifty states. Many people finish it and then start again on a single band or a single mode."],
+    ["Logbook of The World","The ARRL's electronic confirmation system, opened in 2003. Both stations upload their logs; when the two entries match, the contact is confirmed without any card being mailed."],
+    ["Islands on the Air","IOTA was started in 1964 by Geoff Watts, an English shortwave listener. Islands are gathered into numbered groups such as EU-005 (Great Britain), and the aim is to contact as many groups as you can."],
+    ["The beacon network","Eighteen beacons around the world take turns on 14.100, 18.110, 21.150, 24.930 and 28.200 MHz. Each sends its callsign and four dashes at 100, 10, 1 and 0.1 watts. Hearing one tells you the path is open."],
+    ["WWV","The United States time station near Fort Collins, Colorado, on 2.5, 5, 10, 15, 20 and 25 MHz. Besides the time, the frequencies you can hear it on tell you a good deal about the bands."],
+    ["WSPR","Pronounced \"whisper\". Stations send a two-minute beacon with a callsign, grid and power, often at a fraction of a watt, and receivers everywhere report what they catch. It is a way to map propagation with almost no power."],
+    ["RTTY","Radioteletype, the oldest keyboard mode still in daily use. It shifts between two tones 170 Hz apart at 45.45 baud, using a five-bit code that dates from the nineteenth century."],
+    ["PSK31","A keyboard chat mode introduced in 1998 by Peter Martinez, G3PLX. Its signal is only about 31 Hz wide, so dozens of conversations fit in the space of one voice channel."],
+    ["Single sideband","An AM signal is a carrier and two mirror-image sidebands. SSB removes the carrier and one sideband, putting all the power into one copy of the voice in half the space."],
+    ["The phonetic alphabet","Alfa, Bravo, Charlie… was adopted internationally in 1956. It was tested with speakers of many languages so that each word would survive noise and accents. Use it whenever a callsign might be misheard."],
+    ["The ARRL","The American Radio Relay League was founded in 1914 by Hiram Percy Maxim. \"Relay\" is in the name because early stations had short range and passed messages from one to the next."],
+    ["Across the Atlantic","In December 1921, amateur signals from the United States were first heard in Scotland. The first two-way amateur contact across the Atlantic followed on November 28, 1923, between the United States and France."],
+    ["Licence classes","The United States has three: Technician, General and Amateur Extra, each opening more of the bands. A Morse code test has not been required since February 2007."],
+    ["The power limit","United States amateurs may use up to 1,500 watts on most bands. The rule also says to use the least power that does the job, and most contacts are made with 100 watts or less."],
+    ["What an Elmer is","An Elmer is someone who takes a newcomer under their wing and teaches them the hobby. The word comes from a 1971 QST column, and most operators can name theirs."],
+    ["A ragchew","A long, unhurried conversation on the air with no purpose except the pleasure of it. The opposite of a contest contact, and for many people the heart of the hobby."],
+    ["Listen, listen, listen","The oldest advice in radio. A few minutes of listening tells you which way the band is open, how the other operator works and when to call. The best operators transmit the least."],
+    ["The CW Skimmer","A program written in 2008 by Alex Shovkoplyas, VE3NEA, that decodes hundreds of Morse signals at once from a wide slice of the band. It is the engine behind the Reverse Beacon Network."],
+    ["Winter and summer bands","Winter favours the low bands: longer nights and far less static. Summer brings thunderstorm noise to 160 and 80 meters, but it is the season of sporadic E on 10 and 6 meters."],
+    ["1,000 miles per watt","A favourite low-power yardstick: divide the distance of a contact by the power used. A 5-watt contact over 5,000 miles qualifies, and on a good day it is easier than it sounds."],
+    ["RIT","Receiver Incremental Tuning moves your receive frequency a little without moving your transmit frequency. Use it when the other station is slightly off, so that you do not chase each other across the band."],
+    ["AGC","Automatic Gain Control turns the receiver down for loud signals and up for weak ones, so both come out at a comfortable volume. A fast setting suits CW; a slow one suits voice."],
+    ["Narrow filters","A voice signal needs about 2.4 kHz of receiver width; a CW signal needs only a few hundred hertz. Narrowing the filter shuts out neighbours and noise, and weak signals rise out of the hiss."],
+    ["The bold bands in the band strip","In the strip at the top, a band in bold means stations are really being heard on it. Plain weight is only the solar forecast. Hover over any band to see who is being heard and from where."]];
+  let schoolPack  = [];                // lesson numbers still to be dealt, in shuffled order
+  const schoolTrail = [];              // lesson numbers already shown, oldest first
+  let schoolAt = -1;                   // which entry of the trail is on screen
+  function schoolDeal() {
+    if (!schoolPack.length) {
+      schoolPack = SCHOOL_LESSONS.map((_, i) => i);
+      for (let i = schoolPack.length - 1; i > 0; i--) {          // Fisher-Yates shuffle
+        const j = Math.floor(Math.random() * (i + 1));
+        [schoolPack[i], schoolPack[j]] = [schoolPack[j], schoolPack[i]];
+      }
+      // a new pack must not start with the lesson just shown
+      if (schoolPack.length > 1 && schoolPack[schoolPack.length - 1] === schoolTrail[schoolTrail.length - 1]) schoolPack.unshift(schoolPack.pop());
+    }
+    return schoolPack.pop();
+  }
+  function schoolCardOpen() { return document.getElementById('schoolCard').style.display === 'block'; }
+  function renderSchool() {
+    const [title, text] = SCHOOL_LESSONS[schoolTrail[schoolAt]];
+    document.getElementById('schoolBar').innerHTML =
+      `<span class="school-motto">${esc(SCHOOL_MOTTO)}</span><span class="school-title">${esc(title)}</span><span class="school-text">${esc(text)}</span>`;
+    if (schoolCardOpen()) showSchoolCard();
+  }
+  // The next lesson: forward along the trail after Previous, else a new one from the pack
+  function schoolAdvance() {
+    if (schoolAt === schoolTrail.length - 1) {
+      schoolTrail.push(schoolDeal());
+      if (schoolTrail.length > SCHOOL_TRAIL_MAX) schoolTrail.shift();
+    }
+    schoolAt = Math.min(schoolAt + 1, schoolTrail.length - 1);
+    renderSchool();
+  }
+  function schoolBack() {
+    if (schoolAt > 0) { schoolAt--; renderSchool(); }
+  }
+  function showSchoolCard() {
+    const [title, text] = SCHOOL_LESSONS[schoolTrail[schoolAt]];
+    const card = document.getElementById('schoolCard');
+    card.innerHTML = `<span class="school-card-close" data-school="close" title="Close">✕</span>
+      <div class="school-card-motto">${esc(SCHOOL_MOTTO)}</div>
+      <h3>${esc(title)}</h3><p>${esc(text)}</p>
+      <div class="school-card-foot"><button data-school="prev"${schoolAt > 0 ? '' : ' disabled'}>‹ Previous</button><button data-school="next">Another one ›</button>
+        <span>A new one appears each time you change tab.</span></div>`;
+    card.style.display = 'block';
+  }
+  document.getElementById('schoolBar').addEventListener('click', () => {
+    if (schoolCardOpen()) document.getElementById('schoolCard').style.display = 'none'; else showSchoolCard();
+  });
+  document.getElementById('schoolCard').addEventListener('click', e => {
+    const act = e.target.closest('[data-school]');
+    if (!act) return;
+    if (act.dataset.school === 'close')      document.getElementById('schoolCard').style.display = 'none';
+    else if (act.dataset.school === 'prev')  schoolBack();
+    else if (act.dataset.school === 'next')  schoolAdvance();
+  });
+  // A click anywhere else closes the card
+  document.addEventListener('mousedown', e => {
+    if (!e.target.closest('#schoolCard') && !e.target.closest('#schoolBar')) document.getElementById('schoolCard').style.display = 'none';
+  });
+  setTimeout(schoolAdvance, 0);        // the first lesson; esc() is defined further down
 
   function matchesRbnFilters(s) {
     const band    = document.getElementById('rbnFilterBand').value;
@@ -7600,6 +7801,7 @@
     }
     if (shown('fdClearConfirm'))   { hideFdClearConfirm(); return; }
     if (shown('skimmerDbOverlay')) { document.getElementById('skimmerDbOverlay').classList.add('hidden'); return; }
+    if (shown('schoolCard'))       { hideEl('schoolCard');    return; }
     if (shown('seEventPopup'))     { hideEl('seEventPopup');  return; }
     if (shown('netDetailPopup'))   { hideEl('netDetailPopup'); return; }
     if (shown('qrzPopup'))         { closeQrzPopup();  return; }
