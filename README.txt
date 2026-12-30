@@ -16,7 +16,8 @@ things are sent out so that Spot On can work:
    to QRZ.com, and each callsign you look up is sent there too.
  * A park you click on is looked up at pota.app.
  * The tabs load their lists (spots, special events, nets, news,
-   contests, band conditions, DMR activity) from the websites
+   contests, band conditions, DMR activity, the SKCC member
+   list) from the websites
    named on each tab.
 
 Nothing else you type leaves your PC.

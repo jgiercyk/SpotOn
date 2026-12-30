@@ -27,6 +27,7 @@ Current goals:
 * Show ranked ham radio news (Top News) from RSS feeds, with headlines linking to the publisher.
 * Show this week's contests (on now / coming up) with a rules link for each.
 * Show live DMR activity on the BrandMeister network (talking now, busiest talkgroups) with a Listen link for each talkgroup.
+* Show Straight Key Century Club (SKCC) activity: members heard on CW, the January K3Y chart, and the club's events.
 
 ---
 
@@ -82,6 +83,7 @@ Local Backend (Node.js / Express)
       ├── HTTP Polling       → HamQSL Solar XML (propagation data)
       ├── HTTP Polling       → News RSS feeds (AmateurRadio.com, The SWLing Post)
       ├── HTTP Polling       → WA7BNM Contest Calendar (ICS calendar file)
+      ├── HTTP Polling       → SKCC member roster (text file, once a day)
       └── WebSocket stream   → BrandMeister last-heard feed (DMR tab, only while that tab is on screen)
 ```
 
@@ -138,7 +140,7 @@ Clock bar: UTC clock | Local clock | Search All [input ✕] [Search]
 
 Clock bar: UTC clock | Local clock | Solar SSN {n} | SFI {n} | A {n} | Kp {n} | X-Ray {class} | Search All [input ✕] [Search]
 
-Tabs: Live Spots | POTA | RBN | Special Events | Active Nets | News | Contests | DMR | 13 Colonies | Field Day | Search | Console
+Tabs: Live Spots | Special Events | Contests | Active Nets | POTA | SKCC | News | RBN | DMR | 13 Colonies | Field Day | Console | Search
 
 Tab order is user-configurable and persisted in localStorage. See **Tab Order** section.
 
@@ -254,7 +256,7 @@ Shared by `openTelnetSocket`, which handles every connection of a telnet source:
 
 **Status message.** WS `status` = `{ status, connected[], errored[], details, running[], retry }`: `details` maps an errored source's name to its plain-text reason (including "Trying again in …"); `retry` maps a telnet source waiting to reconnect to `{ reason, inMs }` (milliseconds from when the status was sent), from which the RBN tab shows "Lost the connection to the Reverse Beacon Network. <reason> Trying again in N seconds." with a live countdown; `running` lists only sources that are working or starting — an errored source (failed, or waiting to reconnect) is not running, so `POST /api/source/start` replaces it immediately instead of answering `already_running`. The RBN tab shows each feed as running / reconnecting (with the reason) / stopped, with Start, Stop and "Retry now".
 
-**A newly connected browser** (reload, second window, WebSocket reconnect) is sent, in this order: `status`; `spots_backlog` `{ spots, bootId }` — the most recent `SPOTS_BACKLOG_MAX` (1000) Live Spots, oldest first, in the same shape as `spot` messages (the browser skips ones it already has and draws once); `bootId` (`BOOT_ID`, new each time the server starts) lets a page that stayed open across a server restart drop its old spots (`noteServerBoot`); `pota_refresh` with the cached POTA list; `special_events_refresh`. All three are sent even when empty, and the browser replaces its lists with them (never merges), so a reconnecting page always shows the server's current state; `skimmer_list`; `propagation` and `propagation_status`; `nets_refresh` (always, so a FAILED/STALE health is visible even with no nets); `news_refresh`; `contests_refresh`. RBN spots are not replayed (they refill in seconds). A message from the browser must be JSON; the only one the server acts on is `dmr_watch`.
+**A newly connected browser** (reload, second window, WebSocket reconnect) is sent, in this order: `status`; `spots_backlog` `{ spots, bootId }` — the most recent `SPOTS_BACKLOG_MAX` (1000) Live Spots, oldest first, in the same shape as `spot` messages (the browser skips ones it already has and draws once); `bootId` (`BOOT_ID`, new each time the server starts) lets a page that stayed open across a server restart drop its old spots (`noteServerBoot`); `pota_refresh` with the cached POTA list; `special_events_refresh`. All three are sent even when empty, and the browser replaces its lists with them (never merges), so a reconnecting page always shows the server's current state; `skimmer_list`; `propagation` and `propagation_status`; `nets_refresh` (always, so a FAILED/STALE health is visible even with no nets); `news_refresh`; `contests_refresh`; `skcc_status` (always). RBN spots are not replayed (they refill in seconds). A message from the browser must be JSON; the only one the server acts on is `dmr_watch`.
 
 **POTA with two sources** keeps one list per running source and broadcasts their union (a spot listed by both once, by `spotId`), so one source never overwrites the other. Stopping a source (Disconnect) keeps its last list, so the POTA tab and a newly opened page still show the last spots; the lists of sources that are no longer running are dropped at the next good poll of a running source.
 
@@ -777,17 +779,18 @@ Each tab has a stable internal ID (`TAB_DEFS` in index.html) distinct from its v
 | ID | Label |
 |---|---|
 | spots | Live Spots |
-| pota | POTA |
-| rbn | RBN |
 | se | Special Events |
-| nets | Active Nets |
-| news | News |
 | contests | Contests |
+| nets | Active Nets |
+| pota | POTA |
+| skcc | SKCC |
+| news | News |
+| rbn | RBN |
 | dmr | DMR |
 | colonies | 13 Colonies |
 | fd | Field Day |
-| search | Search |
 | console | Console |
+| search | Search |
 
 ## Behavior
 
@@ -798,7 +801,7 @@ On startup:
 
 Tab bar is rebuilt dynamically by `renderTabBar()` — do not add static event listeners to individual tab buttons. The tab bar uses a single delegated click listener on `#tabBar` for switching; drag handlers are attached directly inside `renderTabBar()`. Tab buttons use `cursor: default` — the draggable attribute would otherwise produce an open-hand cursor, so `cursor: default` is set explicitly on `.tab-btn` and overrides it. Only `.tab-btn.dragging` uses `cursor: grabbing`.
 
-Default order: spots → pota → rbn → se → nets → news → contests → dmr → colonies → fd → search → console.
+Default order: spots → se → contests → nets → pota → skcc → news → rbn → dmr → colonies → fd → console → search.
 
 ## Drag-and-Drop Reordering
 
@@ -849,7 +852,7 @@ All messages go through `Tell`/`Fail`. When the environment variable `SPOTON_TES
 
 `README.txt` (plain text, short lines, for a non-technical person; no names, callsigns or paths from any PC) covers: what Spot On is, what is needed (Windows 10/11, Node.js in three steps, or the bundled `node` folder; the `node_modules` folder or `npm install`), how to start, the first three things to do, how to stop (close the tab; the server shuts itself down 15 s after the last tab closes, or 5 minutes after starting if no browser page ever opened), what each launcher message means and where `spoton.log` is, the optional extras (QRZ needs the user's own QRZ XML subscription login; dupe checking needs Ham Radio Deluxe), and what leaves the PC. That privacy line must stay true: the callsign goes to the DX clusters and RBN it logs into, the QRZ login and looked-up calls to QRZ.com, looked-up parks to pota.app, the tabs load from the sites they name, and nothing else typed leaves the PC.
 
-`package.json`: name `spot-on`, version `1.2.0`, `private: true`, `engines.node` `>=14.14.0`, dependencies `express` `^4.22.3` and `ws` `^8.23.4` (raised by `npm audit fix`; keep `npm audit` clean when changing dependencies).
+`package.json`: name `spot-on`, version `1.3.0`, `private: true`, `engines.node` `>=14.14.0`, dependencies `express` `^4.22.3` and `ws` `^8.23.4` (raised by `npm audit fix`; keep `npm audit` clean when changing dependencies).
 
 ---
 
@@ -1067,6 +1070,32 @@ Tab ID: `dmr`. Label: `DMR`. Participates in custom tab ordering. Not tied to Co
 
 - Browser → server WS message `dmr_watch` `{ on, favorites[] }` (sent on tab switches, favorite changes and reconnect)
 - Server → browser WS message `dmr_refresh` `{ talking, talkingTotal, talkgroups, activeTalkgroups, transmissions, health, network, listenUrl, windowMinutes }`
+
+## SKCC Tab
+
+Tab ID: `skcc`. Label: `SKCC`. Participates in custom tab ordering. The Straight Key Century Club is a CW club; the tab shows its members on the air, the January K3Y event and the club's recurring events.
+
+**Source: the SKCC member roster**, `SKCC_ROSTER_URL` (`https://www.skccgroup.com/membership_data/skccdata.txt`). One member per line, fields separated by `|`, first line naming the columns (`SKCCNR|CALL|NAME|QTH|SPC|…`). Fetched once the server is listening and once a day (`SKCC_ROSTER_POLL_MS`; a failed fetch is retried at 1, 2, 5, 10 minutes), not tied to Connect. Its own parser: `parseSkccRoster()`.
+
+**Limits — read before changing anything here:**
+* The club's privacy policy says the public roster "can be freely downloaded" and that this supports spotting tools. That one file is the only thing fetched.
+* The site's robots.txt closes addresses containing `?`, `/search/` and `/cgi-bin/` to programs. So **never fetch** the K3Y operator schedule export (`slot_list.php?format=txt`), `/search/skcclist.txt` or the event calendar (`/cgi-bin/calendar.pl`, which also answers 403). The tab links to the K3Y page instead.
+* The Sked page (`sked.skccgroup.com`) is a chat site owned by its author, with no published feed. Spot On only opens it in the browser (**Open SKCC Sked page**). Never read it from the server.
+* The site refuses a bare `Mozilla/5.0` client name (403); it answers Spot On's own `HTTP_USER_AGENT`. Do not disguise the client to get around a refusal.
+
+**Roster rules** (`parseSkccRoster`): the header must name `SKCCNR`, `CALL`, `NAME`, `SPC`; the number must look like `1234`, `1234C`, `1234T` or `1234S` (the letter is the award level: Centurion, Tribune, Senator); the call must pass `CALLSIGN_RE`. Calls the roster marks `/SK` or `/EX` are skipped — that callsign may belong to someone else now. Fewer than `SKCC_ROSTER_MIN_MEMBERS` (1000) readable members is a failure, not a small club: the last good roster stays in use (`STALE`; `FAILED` when none ever loaded).
+
+**The roster stays on the server** (31,000 members). `skccMemberFor(call, mode)` finds the member for a spot — **CW spots only** (a member on FT8 or voice is not SKCC activity), a portable call (`W1AW/4`, `VE3/W1AW`) is matched on its member part, `K3Y/…` is never a member. Every `spot` message, every backlog spot (`publicSpotOf`) and every `rbn_spot` carries `skcc: { nr, name, spc }` when the station is a member (absent otherwise). Spots that arrived before the roster loaded are not marked.
+
+**In the browser:**
+* A small **SKCC** mark by the callsign in Live Spots and RBN (`skccBadge`; number, level, name and state in its tooltip — the mark stays short so it fits the callsign column).
+* **Members On The Air** (`skccAirRows`): members in Live Spots and RBN heard in the last `SKCC_HEARD_MS` (30 min), one row per member and band (the latest report, "+N more" reports). Filters: Band, Level (Centurion and higher / Tribune and higher / Senator), Search. Sortable columns (`data-dcol`, `skccSortStates`, shared `makeSortHandler`); built-in order is newest first. The cluster reports few members; the empty text points to the RBN CW feed.
+* **K3Y Straight Key Month** (January): 19 lights — `K3Y/0`–`K3Y/9`, `K3Y/KH6`, `K3Y/KL7`, `K3Y/KP4` and the six continents (AF AS EU NA OC SA) — with Basic (10) / Full (13) / Grand (19) sweep counts, and the spots of areas not yet worked. US areas are matched by callsign (`K3Y_CALL_RE`) in Live Spots and RBN. Stations outside the US use their own call and send "CQ SKM": in season a member's spot whose comment says SKM or K3Y is listed as area `DX`, and the user marks the continent (the roster has no continent). Worked marks are saved as `dxspots_k3y_worked` `{ year, areas }` and belong to one January — a new year's chart starts empty. The section shows by itself from December 25 through January (`k3ySeason`); otherwise the **Show K3Y chart** button shows it. The club's page gives the start (January 2 UTC); the end is taken as the last minute of January UTC.
+* **SKCC Events** (`SKCC_EVENTS`, computed from the clock — nothing is fetched): K3Y (January 2–31), WES (second Saturday 1200 UTC to Sunday 2359 UTC), SKS (fourth Wednesday 0000–0200 UTC), SKSE (first Thursday, 2000–2200 UTC November–March, 1900–2100 UTC April–October). Rules are from the club's event pages (read 2026-12-29); each event name links to its page (`SKCC_EVENT_URLS`). An event that is on shows a banner; for SKS, which forbids spotting help, the banner is amber and says not to use the list, the RBN or the Sked page while taking part.
+* Source line: member count and age, or NOT UPDATED with the reason.
+
+- WS message `skcc_status` `{ health: { status, lastRefresh, members, error }, siteName, siteUrl, skedUrl, k3yUrl, eventUrls }` — sent to every new browser and after each roster fetch.
+- Not built: award progress from the HRD log (Centurion / Tribune / Senator counts), the K3Y operator schedule, other club events (SKSA, QSO Party, Slow Speed Saunter, Brag).
 
 ## SOTA Removed
 

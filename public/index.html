@@ -626,6 +626,33 @@
   #dmrFilterText { width: 170px; }
   #dmrAddTg { width: 120px; }
 
+  /* SKCC tab (status badge, links and source line reuse the Contests tab's classes) */
+  #skccWrapper { flex: 1; overflow-y: auto; display: none; flex-direction: column; }
+  .skcc-badge { display:inline-block; margin-left:5px; padding:0 4px; border-radius:2px; font-size:11px; font-weight:700; background:#062a30; color:#6fdcec; border:1px solid #1d5c68; vertical-align:middle; }
+  .skcc-banner { padding: 8px 14px; font-size: 13px; color: #E6E6E6; background: #0e2a12; border-bottom: 1px solid #1e4a26; flex-shrink: 0; }
+  .skcc-banner.skcc-banner-warn { background: #2e2206; border-bottom-color: #5a4410; color: #ffb74d; }
+  .skcc-k3y-intro { padding: 8px 14px 0; font-size: 12px; color: #BFC7D5; line-height: 1.5; }
+  .skcc-k3y-intro b { color: #E6E6E6; }
+  .skcc-k3y-intro a, .skcc-events a { color: #7eb8f7; }
+  .skcc-k3y-areas { display: flex; flex-wrap: wrap; gap: 8px 6px; padding: 10px 14px 12px; }
+  .skcc-k3y-group { display: flex; gap: 4px; padding-right: 14px; margin-right: 8px; border-right: 1px solid #2a2a4a; }
+  .skcc-k3y-group:last-child { border-right: 0; }
+  .skcc-k3y-area { display: flex; flex-direction: column; align-items: center; min-width: 46px; font-family: Consolas, monospace; font-size: 12px; font-weight: 700; color: #E6E6E6; }
+  .skcc-table { table-layout: fixed; }
+  .skcc-table td { white-space: normal; overflow-wrap: anywhere; }
+  .skcc-table td.skcc-muted { color: #BFC7D5; }
+  .skcc-table td.skcc-nr { color: #E6E6E6; font-weight: 600; }
+  /* Time, Age and Band are narrow; the other columns share the rest equally, so the tables fit an 853 px window */
+  #skccAirTable th:nth-child(1), #skccK3yTable th:nth-child(1) { width: 64px; }
+  #skccAirTable th:nth-child(2), #skccK3yTable th:nth-child(2) { width: 56px; }
+  #skccAirTable th:nth-child(8), #skccK3yTable th:nth-child(5) { width: 60px; }
+  #skccAirTable th:nth-child(7) { width: 60px; }
+  .skcc-events th:nth-child(1) { width: 190px; }
+  .skcc-events th:nth-child(2) { width: 22%; }
+  .skcc-events th:nth-child(3), .skcc-events th:nth-child(4) { width: 125px; }
+  #skccFilterText { width: 170px; }
+  #skccSkedLink { text-decoration: none; }
+
   /* Active Nets tab */
   #netsWrapper { flex: 1; overflow-y: auto; display: none; flex-direction: column; }
   .nets-section { flex-shrink: 0; }
@@ -1438,6 +1465,91 @@
     </div>
   </div>
   <div class="contest-source" id="dmrSource"></div>
+</div>
+
+<!-- SKCC filters -->
+<div id="skccFilters" class="filter-bar" style="display:none">
+  <label>Band</label>
+  <select id="skccFilterBand"><option value="">All Bands</option>
+    <option>160m</option><option>80m</option><option>60m</option><option>40m</option>
+    <option>30m</option><option>20m</option><option>17m</option><option>15m</option>
+    <option>12m</option><option>10m</option><option>6m</option><option>2m</option><option>70cm</option>
+  </select>
+  <label title="Centurion, Tribune and Senator are the club's award levels">Level</label>
+  <select id="skccFilterLevel">
+    <option value="">All members</option>
+    <option value="C">Centurion and higher</option>
+    <option value="T">Tribune and higher</option>
+    <option value="S">Senator only</option>
+  </select>
+  <label>Search</label>
+  <input type="text" id="skccFilterText" placeholder="callsign, name, state…" maxlength="100">
+  <button id="skccBtnClear">Clear</button>
+  <span class="filter-sep">|</span>
+  <a id="skccSkedLink" class="net-action-btn" target="_blank" rel="noopener noreferrer" title="Opens the SKCC Sked page, the club's own chat and scheduling page, in a new browser tab">Open SKCC Sked page &#8599;</a>
+  <button id="skccBtnK3y" title="Shows or hides the K3Y Straight Key Month chart. It shows by itself in January.">Show K3Y chart</button>
+  <span id="skccCount" class="spot-count"></span>
+</div>
+
+<!-- SKCC tab panel -->
+<div id="skccWrapper" style="display:none">
+  <div id="skccBanner" class="skcc-banner" style="display:none"></div>
+  <div class="nets-section" id="skccK3ySection" style="display:none">
+    <div class="nets-section-hdr" data-section="skccK3yBody">
+      <span class="nets-section-title">&#9679; K3Y Straight Key Month</span>
+      <span class="nets-count" id="skccK3yCount"></span>
+      <span class="nets-toggle">&#9660;</span>
+    </div>
+    <div class="nets-section-body" id="skccK3yBody">
+      <div id="skccK3yIntro" class="skcc-k3y-intro"></div>
+      <div id="skccK3yAreas" class="skcc-k3y-areas"></div>
+      <table class="skcc-table" id="skccK3yTable">
+        <thead><tr>
+          <th data-dcol="time">Time</th><th data-dcol="age">Age</th>
+          <th data-dcol="area" title="The K3Y call area, or DX for a member outside the US sending CQ SKM">Area</th>
+          <th data-dcol="call">Station</th><th data-dcol="band">Band</th><th data-dcol="freq">Freq</th>
+          <th data-dcol="by">Heard By</th><th data-dcol="source">Source</th><th data-dcol="comment">Comment</th>
+        </tr></thead>
+        <tbody id="skccK3yRows"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="nets-section" id="skccAirSection">
+    <div class="nets-section-hdr" data-section="skccAirBody">
+      <span class="nets-section-title">&#9679; Members On The Air &mdash; Last 30 Minutes (CW)</span>
+      <span class="nets-count" id="skccAirCount">0</span>
+      <span class="nets-toggle">&#9660;</span>
+    </div>
+    <div class="nets-section-body" id="skccAirBody">
+      <table class="skcc-table" id="skccAirTable">
+        <thead><tr>
+          <th data-dcol="time">Time</th><th data-dcol="age">Age</th><th data-dcol="call">Callsign</th>
+          <th data-dcol="nrNum" title="The member's SKCC number">SKCC Nr</th>
+          <th data-dcol="levelRank" title="Centurion, Tribune and Senator are the club's award levels">Level</th>
+          <th data-dcol="name">Name</th>
+          <th data-dcol="spc" title="State, province or country">SPC</th>
+          <th data-dcol="band">Band</th><th data-dcol="freq">Freq</th>
+          <th data-dcol="by" title="The station or skimmer that reported hearing this member">Heard By</th>
+          <th data-dcol="source">Source</th>
+        </tr></thead>
+        <tbody id="skccAirRows"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="nets-section" id="skccEventsSection">
+    <div class="nets-section-hdr" data-section="skccEventsBody">
+      <span class="nets-section-title">&#9632; SKCC Events</span>
+      <span class="nets-count" id="skccEventsCount"></span>
+      <span class="nets-toggle">&#9660;</span>
+    </div>
+    <div class="nets-section-body" id="skccEventsBody">
+      <table class="skcc-table skcc-events">
+        <thead><tr><th>Status</th><th>Event</th><th>Starts (UTC)</th><th>Ends (UTC)</th><th>Good to know</th></tr></thead>
+        <tbody id="skccEventRows"></tbody>
+      </table>
+    </div>
+  </div>
+  <div class="contest-source" id="skccSource"></div>
 </div>
 
 <!-- 13 Colonies filters -->
@@ -2349,33 +2461,35 @@
   let propData         = null;     // current propagation data from server
   const TAB_DEFS = {
     spots:    'Live Spots',
-    pota:     'POTA',
-    rbn:      'RBN',
     se:       'Special Events',
-    nets:     'Active Nets',
-    news:     'News',
     contests: 'Contests',
+    nets:     'Active Nets',
+    pota:     'POTA',
+    skcc:     'SKCC',
+    news:     'News',
+    rbn:      'RBN',
     dmr:      'DMR',
     colonies: '13 Colonies',
     fd:       'Field Day',
-    search:   'Search',
     console:  'Console',
+    search:   'Search',
   };
   // Hover text for each tab: what it shows, in plain words, for a first-time user
   const TAB_TIP_DRAG = ' (Drag a tab left or right to change the order.)';
   const TAB_TIPS = {
     spots:    'Stations other hams are reporting on the air right now, from the DX clusters and DX Summit.',
-    pota:     'Parks on the Air: stations operating from parks right now.',
-    rbn:      'Reverse Beacon Network: stations heard by automatic receivers around the world. Start it with the buttons on this tab.',
     se:       'Special event stations: scheduled events from the ARRL and other calendars, and which ones were heard today.',
-    nets:     'Ham radio nets on the air now or starting soon, plus your favorite nets.',
-    news:     'Ham radio news headlines. Click a headline to read the story on its website.',
     contests: 'Radio contests on this week, with a link to each contest\'s rules.',
+    nets:     'Ham radio nets on the air now or starting soon, plus your favorite nets.',
+    pota:     'Parks on the Air: stations operating from parks right now.',
+    skcc:     'Straight Key Century Club: members heard on CW right now, the January K3Y chart, and the club\'s events.',
+    news:     'Ham radio news headlines. Click a headline to read the story on its website.',
+    rbn:      'Reverse Beacon Network: stations heard by automatic receivers around the world. Start it with the buttons on this tab.',
     dmr:      'DMR digital voice: who is talking now on the BrandMeister network.',
     colonies: '13 Colonies event: spots of the special stations you still need, and your worked chart.',
     fd:       'Field Day: spots of the sections you still need, and your worked chart for each band.',
-    search:   'Results of Search All (the search box at the top right).',
     console:  'Technical messages from Spot On and the spot sources. Useful when something does not work.',
+    search:   'Results of Search All (the search box at the top right).',
   };
   const DEFAULT_TAB_ORDER = Object.keys(TAB_DEFS);
   const KEY_TAB_ORDER = 'dxspots_taborder';
@@ -2477,6 +2591,8 @@
     show('contestsWrapper',  tab === 'contests' ? 'flex'  : 'none');
     show('dmrFilters',       tab === 'dmr'      ? 'flex'  : 'none');
     show('dmrWrapper',       tab === 'dmr'      ? 'flex'  : 'none');
+    show('skccFilters',      tab === 'skcc'     ? 'flex'  : 'none');
+    show('skccWrapper',      tab === 'skcc'     ? 'flex'  : 'none');
     show('coloniesFilters',  tab === 'colonies' ? 'flex'  : 'none');
     show('coloniesWrapper',  tab === 'colonies' ? 'flex'  : 'none');
     show('fdFilters',        tab === 'fd'       ? 'flex'  : 'none');
@@ -2492,6 +2608,7 @@
     if (tab === 'contests') renderContestsTab();
     if (tab === 'dmr')      renderDmrTab();
     sendDmrWatch();   // the server reads the DMR stream only while this tab is on screen
+    if (tab === 'skcc')     renderSkccTab();
     if (tab === 'colonies') { renderColoniesMatrix(); renderColoniesSpotTable(); }
     if (tab === 'fd')       renderFdPanel();
     if (tab === 'search')   renderSearchResults();
@@ -2940,6 +3057,7 @@
       else if (msg.type === 'nets_refresh')        { netsData = msg.data; finishManualRefresh('nets'); if (currentTab === 'nets') renderNetsTab(); updateNetsLastRefresh(); }
       else if (msg.type === 'news_refresh')        { newsData = msg.data; finishManualRefresh('news'); if (currentTab === 'news') renderNewsTab(); }
       else if (msg.type === 'contests_refresh')    { contestData = msg.data; if (currentTab === 'contests') renderContestsTab(); }
+      else if (msg.type === 'skcc_status')         { skccData = msg.data; if (currentTab === 'skcc') renderSkccTab(); }
       else if (msg.type === 'dmr_refresh')         { dmrData = msg.data; if (currentTab === 'dmr') renderDmrTab(); }
       else if (msg.type === 'rbn_spot')     { addRbnSpot(msg.data); }
       else if (msg.type === 'skimmer_list') { mergeSkimmerList(msg.data); }
@@ -3122,6 +3240,7 @@
     if (currentTab === 'pota')  scheduleRender(renderPotaTable);
     if (currentTab === 'rbn')   scheduleRender(renderRbnTable);
     if (currentTab === 'se')    scheduleRender(renderSeTable);
+    if (currentTab === 'skcc')  scheduleRender(renderSkccTab);
   }
 
   // When the station was heard: the server's heardAt (epoch ms, the spot's own UTC time) when it
@@ -3176,6 +3295,7 @@
     if (!quiet) scheduleRender(refreshSpotsView);
     checkForColonySpot(spot, quiet);
     checkForFdSpot(spot, quiet);
+    if (!quiet && (spot.skcc || K3Y_CALL_RE.test(spot.call))) noteSkccSpot();
     return true;
   }
 
@@ -3202,6 +3322,7 @@
     scheduleRender(refreshSpotsView);
     if (currentTab === 'colonies') renderColoniesSpotTable();
     if (currentTab === 'fd')       renderFdPanel();
+    noteSkccSpot();
   }
   function updateSpotSources(id, sources) {
     const spot = spots.find(s => s.id === id);
@@ -3395,7 +3516,7 @@
         <td class="band ${bandClass(s.band)}">${esc(s.band)}</td>
         <td>${modePill(s.mode)}</td>
         <td class="freq">${esc(s.freq)}</td>
-        <td class="call${qc}" data-qrz="${esc(s.call)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s.call)}"` : ''}>${esc(s.call)}${ctry ? `<span class="dx-country">${esc(ctry)}</span>` : ''}${seCallsignSet.has(s.call.toUpperCase()) ? `<span class="se-event-badge" title="Special Event station">SE</span>` : ''}</td>
+        <td class="call${qc}" data-qrz="${esc(s.call)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s.call)}"` : ''}>${esc(s.call)}${ctry ? `<span class="dx-country">${esc(ctry)}${skccBadge(s.skcc)}</span>` : skccBadge(s.skcc)}${seCallsignSet.has(s.call.toUpperCase()) ? `<span class="se-event-badge" title="Special Event station">SE</span>` : ''}</td>
         <td class="comment" title="${esc(s.comment)}">${esc(s.comment)}</td>
         <td class="spotter${qc}" data-qrz="${esc(s.spotter)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s.spotter)}"` : ''}>${esc(s.spotter)}</td>
         <td class="source" title="${esc(srcText)}">${esc(srcText)}</td>
@@ -3477,6 +3598,7 @@
       knownSkimmers.set(call, { grid: spot.skimmerGrid, lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, country: '', region });
       updateIndividualSkimmerSelect();
     }
+    if (spot.skcc || K3Y_CALL_RE.test(spot.heardCall)) noteSkccSpot();
     if (currentTab === 'rbn') scheduleRender(renderRbnTable);
     else document.getElementById('rbnSpotCount').textContent = `${rbnSpots.length} spots`;
   }
@@ -3551,7 +3673,7 @@
         <td class="band ${bandClass(s.band)}">${esc(s.band||'')}</td>
         <td>${modePill(s.mode)}</td>
         <td class="freq">${esc(s.freq)}</td>
-        <td class="call${qc}" data-qrz="${esc(s.heardCall)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s.heardCall)}"` : ''}>${esc(s.heardCall)}</td>
+        <td class="call${qc}" data-qrz="${esc(s.heardCall)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s.heardCall)}"` : ''}>${esc(s.heardCall)}${skccBadge(s.skcc)}</td>
         <td class="signal">${s.signalDb > 0 ? '+' : ''}${esc(String(s.signalDb))}</td>
         <td class="speed">${s.speed ? esc(String(s.speed)) + ' wpm' : ''}</td>
         <td class="spotter${qc}" data-qrz="${esc(s.skimmerCall)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s.skimmerCall)}"` : ''}>${esc(s.skimmerCall)}</td>
@@ -5776,6 +5898,341 @@
   // Countdowns and On Now / Ended grouping follow the clock while the tab stays open
   setInterval(() => { if (currentTab === 'contests') renderContestsTab(); }, 60000);
 
+  // --- SKCC tab ---
+  // Straight Key Century Club. The server marks each CW spot of a club member (spot.skcc =
+  // { nr, name, spc }); this tab lists those members, the K3Y Straight Key Month chart (January)
+  // and the club's recurring events, which follow fixed calendar rules and need no download.
+
+  const SKCC_HEARD_MS = 30 * 60 * 1000;          // "on the air" looks back this far
+  const SKCC_LEVELS = { C: 'Centurion', T: 'Tribune', S: 'Senator' };
+  const SKCC_LEVEL_RANK = { '': 0, C: 1, T: 2, S: 3 };
+  const KEY_K3Y_WORKED = 'dxspots_k3y_worked';   // { year, areas: { 'K3Y/4': true, EU: true } }
+  const K3Y_PREVIEW_DAY = 25;                    // the chart for next January shows from December 25
+  const K3Y_US_DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => 'K3Y/' + d);
+  const K3Y_US_OTHER  = ['K3Y/KH6', 'K3Y/KL7', 'K3Y/KP4'];
+  const K3Y_CONTINENTS = { AF: 'Africa', AS: 'Asia', EU: 'Europe', NA: 'North America outside the US', OC: 'Oceania', SA: 'South America' };
+  const K3Y_CALL_RE = /^K3Y\/(\d|KH6|KL7|KP4)$/;
+  const K3Y_DX_COMMENT_RE = /\b(SKM|K3Y)\b/i;    // members outside the US sign their own call and send "CQ SKM"
+  const K3Y_DX_AREA = 'DX';
+
+  let skccData = { health: { status: 'LOADING' }, siteName: '', siteUrl: '', skedUrl: '', k3yUrl: '', eventUrls: {} };
+  let skccShowK3y = false;                       // the Show K3Y chart button, outside the season
+  const skccSortStates = { Air: { col: null, dir: 'asc' }, K3y: { col: null, dir: 'asc' } };
+
+  function skccLevelLetter(nr) { const c = String(nr || '').slice(-1); return SKCC_LEVELS[c] ? c : ''; }
+  // The small "SKCC" mark by a member's callsign in Live Spots and RBN (number and name in its tooltip;
+  // the mark itself stays short so it fits the narrow callsign column)
+  function skccBadge(m) {
+    if (!m || !m.nr) return '';
+    const level = SKCC_LEVELS[skccLevelLetter(m.nr)];
+    const who = [m.name, m.spc].filter(Boolean).join(', ');
+    const tip = `SKCC member ${m.nr}${level ? ` (${level})` : ''}${who ? ` — ${who}` : ''}`;
+    return `<span class="skcc-badge" title="${esc(tip)}">SKCC</span>`;
+  }
+
+  // One row per station and band: the latest report, with how many reports there were
+  function skccLatestRows(reports) {
+    const best = new Map();
+    for (const r of reports) {
+      const key = `${r.call}|${r.band}`;
+      const cur = best.get(key);
+      if (!cur) best.set(key, { ...r, reports: 1 });
+      else if (r._at > cur._at) best.set(key, { ...r, reports: cur.reports + 1 });
+      else cur.reports++;
+    }
+    return [...best.values()];
+  }
+  const skccByText = r => r.reports > 1 ? `${r.by} +${r.reports - 1} more` : r.by;
+
+  // Members heard on CW in the last SKCC_HEARD_MS, from Live Spots and the RBN feed
+  function skccAirRows(now) {
+    const reports = [];
+    const add = (s, at, call, by, source) => {
+      if (!s.skcc || !s.skcc.nr || now - at > SKCC_HEARD_MS) return;
+      const letter = skccLevelLetter(s.skcc.nr);
+      reports.push({
+        _at: at, time: s.time, call, band: s.band || '', freq: s.freq, by, source,
+        nr: s.skcc.nr, nrNum: parseInt(s.skcc.nr, 10) || 0, level: SKCC_LEVELS[letter] || '', levelRank: SKCC_LEVEL_RANK[letter],
+        name: s.skcc.name || '', spc: s.skcc.spc || '',
+      });
+    };
+    for (const s of spots)    add(s, s._at, s.call, s.spotter || '', (s.sources || []).join(', '));
+    for (const s of rbnSpots) add(s, s._clientAt, s.heardCall, s.skimmerCall || '', s.source || 'RBN');
+    return skccLatestRows(reports);
+  }
+
+  function skccSorted(rows, state) {
+    if (!state.col || state.col === 'age' || state.col === 'time') {
+      const newest = [...rows].sort((a, b) => b._at - a._at);
+      return state.col === 'time' && state.dir === 'asc' || state.col === 'age' && state.dir === 'desc' ? newest.reverse() : newest;
+    }
+    return genericSort(rows, state);
+  }
+
+  // K3Y: which January the chart is for, and whether it shows by itself
+  function k3ySeason(now) {
+    const d = new Date(now), month = d.getUTCMonth();
+    const preview = month === 11 && d.getUTCDate() >= K3Y_PREVIEW_DAY;
+    const year = d.getUTCFullYear() + (preview ? 1 : 0);
+    // The SKCC page gives the start (January 2); the end is taken as the last minute of January (UTC)
+    return { year, inSeason: preview || month === 0, start: Date.UTC(year, 0, 2), end: Date.UTC(year, 1, 1) - 1000 };
+  }
+  // Worked marks belong to one January: a chart for a new year starts empty
+  function loadK3yWorked(year) {
+    const saved = loadJsonObject(KEY_K3Y_WORKED);
+    return saved.year === year && saved.areas && typeof saved.areas === 'object' && !Array.isArray(saved.areas) ? saved.areas : {};
+  }
+  function toggleK3yArea(id) {
+    const year = k3ySeason(Date.now()).year;
+    const areas = loadK3yWorked(year);
+    if (areas[id]) delete areas[id]; else areas[id] = true;
+    localStorage.setItem(KEY_K3Y_WORKED, JSON.stringify({ year, areas }));
+    renderSkccTab();
+  }
+
+  // K3Y stations spotted: K3Y/0–9, KH6, KL7, KP4 by callsign; in season also club members whose spot
+  // says SKM or K3Y (stations outside the US use their own call — the continent is for the user to mark)
+  function k3ySpotRows(season) {
+    const reports = [];
+    for (const s of spots) {
+      const call = String(s.call || '').toUpperCase();
+      const us = K3Y_CALL_RE.test(call);
+      const dx = !us && season.inSeason && s.skcc && !call.startsWith('K3Y') && K3Y_DX_COMMENT_RE.test(s.comment || '');
+      if (!us && !dx) continue;
+      reports.push({ _at: s._at, time: s.time, area: us ? call : K3Y_DX_AREA, call, band: s.band || '', freq: s.freq,
+                     by: s.spotter || '', source: (s.sources || []).join(', '), comment: s.comment || '' });
+    }
+    for (const s of rbnSpots) {
+      const call = String(s.heardCall || '').toUpperCase();
+      if (!K3Y_CALL_RE.test(call)) continue;
+      reports.push({ _at: s._clientAt, time: s.time, area: call, call, band: s.band || '', freq: s.freq,
+                     by: s.skimmerCall || '', source: s.source || 'RBN', comment: s.speed ? `${s.speed} wpm` : '' });
+    }
+    return skccLatestRows(reports);
+  }
+
+  function k3yLightHtml(id, label, tip, worked) {
+    return `<span class="skcc-k3y-area" title="${esc(tip)}">${esc(label)}<span class="mat-light ${worked[id] ? 'worked' : 'wanted'}" data-k3y="${esc(id)}">&#9679;</span></span>`;
+  }
+
+  function renderSkccK3y(now) {
+    const season = k3ySeason(now);
+    const show = season.inSeason || skccShowK3y;
+    document.getElementById('skccK3ySection').style.display = show ? '' : 'none';
+    const btn = document.getElementById('skccBtnK3y');
+    btn.style.display = season.inSeason ? 'none' : '';
+    btn.textContent = skccShowK3y ? 'Hide K3Y chart' : 'Show K3Y chart';
+    if (!show) return;
+
+    const worked = loadK3yWorked(season.year);
+    const count = ids => ids.filter(id => worked[id]).length;
+    const full = [...K3Y_US_DIGITS, ...K3Y_US_OTHER], grand = [...full, ...Object.keys(K3Y_CONTINENTS)];
+    const when = now < season.start ? `Starts January 2 (UTC) — in ${contestSpanText(season.start - now)}.`
+               : now <= season.end  ? `On now — ${contestSpanText(season.end - now)} left.`
+               :                      `K3Y ${season.year} has ended. This is how you did.`;
+    const link = safeUrl(skccData.k3yUrl)
+      ? ` <a href="${esc(safeUrl(skccData.k3yUrl))}" target="_blank" rel="noopener noreferrer">Operator schedule and details on the SKCC site &#8599;</a>` : '';
+    document.getElementById('skccK3yIntro').innerHTML =
+      `<b>K3Y ${esc(season.year)}.</b> ${esc(when)} ` +
+      `Basic sweep <b>${count(K3Y_US_DIGITS)} of ${K3Y_US_DIGITS.length}</b> · Full sweep <b>${count(full)} of ${full.length}</b> · Grand sweep <b>${count(grand)} of ${grand.length}</b>.${link}<br>` +
+      'Click an area\'s light when you have worked it — it turns green and its spots leave the list below. Stations outside the US use their own callsign and send "CQ SKM": mark the continent yourself.';
+    document.getElementById('skccK3yCount').textContent = `${count(grand)} of ${grand.length} worked`;
+    document.getElementById('skccK3yAreas').innerHTML =
+      `<div class="skcc-k3y-group">${K3Y_US_DIGITS.map(id => k3yLightHtml(id, id.slice(4), `${id} — US call area ${id.slice(4)}`, worked)).join('')}</div>` +
+      `<div class="skcc-k3y-group">${K3Y_US_OTHER.map(id => k3yLightHtml(id, id.slice(4), id, worked)).join('')}</div>` +
+      `<div class="skcc-k3y-group">${Object.entries(K3Y_CONTINENTS).map(([id, name]) => k3yLightHtml(id, id, name, worked)).join('')}</div>`;
+
+    const all = k3ySpotRows(season);
+    const dxWanted = Object.keys(K3Y_CONTINENTS).some(id => !worked[id]);
+    const wanted = all.filter(r => r.area === K3Y_DX_AREA ? dxWanted : !worked[r.area]);
+    const rows = skccSorted(wanted, skccSortStates.K3y);
+    const qc = (qrzEnabled || dupeEnabled) ? ' qrz-link' : '';
+    const frag = document.createDocumentFragment();
+    if (!rows.length) {
+      frag.appendChild(emptyStateRow(9,
+        all.length             ? `All ${all.length} K3Y stations spotted are in areas you have already marked worked. Click a green light to see them again.`
+        : now < season.start   ? 'K3Y has not started yet. Spots of the K3Y stations will appear here by themselves.'
+        : now > season.end     ? 'K3Y is over until next January.'
+        : !feedsConnected()    ? 'Press Connect (top left) to see K3Y stations as they are spotted.'
+        :                        'No K3Y stations spotted yet. Starting an RBN CW feed on the RBN tab finds many more of them.'));
+    }
+    for (const r of rows) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td class="time">${esc(r.time || '')}</td>
+        <td class="age">${ageFromMs(r._at)}</td>
+        <td class="skcc-nr">${esc(r.area)}</td>
+        <td class="call${qc}" data-qrz="${esc(r.call)}">${esc(r.call)}</td>
+        <td class="band ${bandClass(r.band)}">${esc(r.band)}</td>
+        <td class="freq">${esc(r.freq)}</td>
+        <td class="skcc-muted">${esc(skccByText(r))}</td>
+        <td class="skcc-muted">${esc(r.source)}</td>
+        <td class="skcc-muted" title="${esc(r.comment)}">${esc(r.comment)}</td>`;
+      frag.appendChild(tr);
+    }
+    const tbody = document.getElementById('skccK3yRows');
+    tbody.textContent = ''; tbody.appendChild(frag);
+  }
+
+  // --- SKCC events: fixed calendar rules (from the club's event pages), all times UTC ---
+  // Day of the month of the n-th given weekday (0 = Sunday) in a UTC month
+  function nthWeekdayUtc(year, month, weekday, n) {
+    const first = new Date(Date.UTC(year, month, 1)).getUTCDay();
+    return 1 + ((weekday - first + 7) % 7) + (n - 1) * 7;
+  }
+  const SKCC_HOUR_MS = 60 * 60 * 1000;
+  const SKCC_EVENTS = [
+    { key: 'k3y', name: 'K3Y Straight Key Month',
+      note: 'All of January. Work the K3Y stations at your own pace — it is not a contest.',
+      when: (y, m) => m === 0 ? { start: Date.UTC(y, 0, 2), end: Date.UTC(y, 1, 1) - 1000 } : null },
+    { key: 'wes', name: 'Weekend Sprintathon (WES)',
+      note: 'Second Saturday of each month, 1200 UTC, to the end of Sunday. The Sked page and spots are allowed.',
+      when: (y, m) => { const s = Date.UTC(y, m, nthWeekdayUtc(y, m, 6, 2), 12); return { start: s, end: s + 36 * SKCC_HOUR_MS - 1000 }; } },
+    { key: 'sks', name: 'Straight Key Sprint (SKS)', unassisted: true,
+      note: 'Fourth Wednesday (UTC) of each month — Tuesday evening in North America. Two hours. Spotting help is NOT allowed: no spots, RBN or Sked page while you take part.',
+      when: (y, m) => { const s = Date.UTC(y, m, nthWeekdayUtc(y, m, 3, 4)); return { start: s, end: s + 2 * SKCC_HOUR_MS }; } },
+    { key: 'skse', name: 'Straight Key Sprint Europe (SKSE)',
+      note: 'First Thursday of each month, two hours. The Sked page and spots are allowed.',
+      // 2000 UTC from November to March, 1900 UTC from April to October
+      when: (y, m) => { const s = Date.UTC(y, m, nthWeekdayUtc(y, m, 4, 1), m >= 3 && m <= 9 ? 19 : 20); return { start: s, end: s + 2 * SKCC_HOUR_MS }; } },
+  ];
+  // The occurrence of an event that is on now, or else the next one
+  function skccNextOccurrence(ev, now) {
+    const d = new Date(now);
+    for (let i = 0; i <= 13; i++) {
+      const month = d.getUTCMonth() + i;
+      const occ = ev.when(d.getUTCFullYear() + Math.floor(month / 12), month % 12);
+      if (occ && occ.end > now) return occ;
+    }
+    return null;
+  }
+
+  function renderSkccEvents(now) {
+    const list = SKCC_EVENTS.map(ev => ({ ev, occ: skccNextOccurrence(ev, now) })).filter(x => x.occ)
+                            .sort((a, b) => a.occ.start - b.occ.start);
+    const local = ms => `Your local time: ${new Date(ms).toLocaleString()}`;
+    document.getElementById('skccEventRows').innerHTML = list.map(({ ev, occ }) => {
+      const status = now < occ.start
+        ? `<span class="contest-status contest-status-soon">Starts in ${esc(contestSpanText(occ.start - now))}</span>`
+        : `<span class="contest-status contest-status-on">On now — ${esc(contestSpanText(occ.end - now))} left</span>`;
+      const url = safeUrl((skccData.eventUrls || {})[ev.key]);
+      const name = url
+        ? `<a class="contest-rules" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="Opens this event's page on the SKCC site">${esc(ev.name)} &#8599;</a>`
+        : esc(ev.name);
+      return `<tr>
+        <td>${status}</td>
+        <td class="contest-name">${name}</td>
+        <td class="contest-when" title="${esc(local(occ.start))}">${esc(contestUtcText(occ.start))}</td>
+        <td class="contest-when" title="${esc(local(occ.end))}">${esc(contestUtcText(occ.end))}</td>
+        <td class="skcc-muted">${esc(ev.note)}</td>
+      </tr>`;
+    }).join('');
+    const onNow = list.filter(x => x.occ.start <= now);
+    document.getElementById('skccEventsCount').textContent = onNow.length ? `${onNow.length} on now` : '';
+
+    // The banner names the event that is on (a two-hour sprint before the month-long K3Y)
+    const banner = document.getElementById('skccBanner');
+    const top = onNow.sort((a, b) => (a.occ.end - a.occ.start) - (b.occ.end - b.occ.start))[0];
+    banner.style.display = top ? '' : 'none';
+    if (top) {
+      banner.classList.toggle('skcc-banner-warn', !!top.ev.unassisted);
+      banner.textContent = `${top.ev.name} is on now — ${contestSpanText(top.occ.end - now)} left.` +
+        (top.ev.unassisted ? ' Spotting help is not allowed in this sprint: if you are taking part, do not use this list, the RBN or the Sked page until it ends.' : '');
+    }
+  }
+
+  function renderSkccSource() {
+    const h = skccData.health || {};
+    const site = safeUrl(skccData.siteUrl)
+      ? `<a href="${esc(safeUrl(skccData.siteUrl))}" target="_blank" rel="noopener noreferrer">${esc(skccData.siteName)}</a>`
+      : esc(skccData.siteName || 'SKCC');
+    let state = 'loading…';
+    if (h.status === 'OK') state = `${esc(Number(h.members).toLocaleString())} members, updated ${esc(newsAgeText(h.lastRefresh))}`;
+    else if (h.status === 'STALE' || h.status === 'FAILED') {
+      const kept = h.status === 'STALE' ? ' — using the last copy that loaded' : '';
+      state = `<span class="contest-src-bad">NOT UPDATED — ${esc(h.error || 'unknown error')}${kept}</span>`;
+    }
+    document.getElementById('skccSource').innerHTML =
+      `Member list: ${site} — ${state}. Members are recognized on CW spots only. Event times follow the club's published rules; check its site for changes.`;
+    const sked = document.getElementById('skccSkedLink'), url = safeUrl(skccData.skedUrl);
+    sked.style.display = url ? '' : 'none';
+    if (url) sked.href = url;
+  }
+
+  function skccAirEmptyText(total) {
+    if (total) return `No members match the filters. Press Clear to see all ${total}.`;
+    const status = (skccData.health || {}).status;
+    if (status === 'LOADING') return 'Loading the SKCC member list…';
+    if (status === 'FAILED')  return 'The SKCC member list could not be loaded, so members cannot be recognized — see the line at the bottom for the reason.';
+    if (!feedsConnected() && !rbnSpots.length) return 'Press Connect (top left) to see SKCC members as they are spotted.';
+    return 'No SKCC members heard on CW in the last 30 minutes. The cluster reports only a few — start an RBN CW feed on the RBN tab to see many more.';
+  }
+
+  function renderSkccTab() {
+    const now = Date.now();
+    renderSkccSource();
+    renderSkccEvents(now);
+    renderSkccK3y(now);
+
+    const fBand  = document.getElementById('skccFilterBand').value;
+    const fLevel = SKCC_LEVEL_RANK[document.getElementById('skccFilterLevel').value] || 0;
+    const fText  = document.getElementById('skccFilterText').value.trim().toLowerCase();
+    const all = skccAirRows(now);
+    const shown = skccSorted(all.filter(r => {
+      if (fBand && r.band !== fBand) return false;
+      if (r.levelRank < fLevel) return false;
+      return !fText || [r.call, r.nr, r.level, r.name, r.spc, r.band, r.freq, r.by, r.source].join(' ').toLowerCase().includes(fText);
+    }), skccSortStates.Air);
+    const qc = (qrzEnabled || dupeEnabled) ? ' qrz-link' : '';
+    const frag = document.createDocumentFragment();
+    if (!shown.length) frag.appendChild(emptyStateRow(11, skccAirEmptyText(all.length)));
+    for (const r of shown) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td class="time">${esc(r.time || '')}</td>
+        <td class="age">${ageFromMs(r._at)}</td>
+        <td class="call${qc}" data-qrz="${esc(r.call)}">${esc(r.call)}</td>
+        <td class="skcc-nr">${esc(r.nr)}</td>
+        <td class="skcc-muted">${esc(r.level || '—')}</td>
+        <td title="${esc(r.name)}">${esc(r.name)}</td>
+        <td class="skcc-muted">${esc(r.spc)}</td>
+        <td class="band ${bandClass(r.band)}">${esc(r.band)}</td>
+        <td class="freq">${esc(r.freq)}</td>
+        <td class="skcc-muted">${esc(skccByText(r))}</td>
+        <td class="skcc-muted" title="${esc(r.source)}">${esc(r.source)}</td>`;
+      frag.appendChild(tr);
+    }
+    const tbody = document.getElementById('skccAirRows');
+    tbody.textContent = ''; tbody.appendChild(frag);
+    document.getElementById('skccAirCount').textContent = shown.length;
+    document.getElementById('skccCount').textContent = all.length ? `${shown.length} of ${all.length} members heard` : '';
+  }
+  // A new spot of a member or a K3Y station redraws the tab (at most once per 200 ms)
+  function noteSkccSpot() { if (currentTab === 'skcc') scheduleRender(renderSkccTab); }
+
+  for (const [id, tableId] of [['Air', 'skccAirTable'], ['K3y', 'skccK3yTable']]) {
+    const onHeader = makeSortHandler(skccSortStates[id],
+      () => updateTabSortIndicators(tableId, 'data-dcol', skccSortStates[id]), renderSkccTab, 'data-dcol');
+    document.querySelectorAll(`#${tableId} th[data-dcol]`).forEach(th => th.addEventListener('click', () => onHeader(th.dataset.dcol)));
+  }
+  document.getElementById('skccFilterBand').addEventListener('change', renderSkccTab);
+  document.getElementById('skccFilterLevel').addEventListener('change', renderSkccTab);
+  document.getElementById('skccFilterText').addEventListener('input', renderSkccTab);
+  document.getElementById('skccBtnClear').addEventListener('click', () => {
+    document.getElementById('skccFilterBand').value = '';
+    document.getElementById('skccFilterLevel').value = '';
+    document.getElementById('skccFilterText').value = '';
+    renderSkccTab();
+  });
+  document.getElementById('skccBtnK3y').addEventListener('click', () => { skccShowK3y = !skccShowK3y; renderSkccTab(); });
+  document.getElementById('skccK3yAreas').addEventListener('click', e => {
+    const light = e.target.closest('.mat-light[data-k3y]');
+    if (light) toggleK3yArea(light.dataset.k3y);
+  });
+  document.getElementById('skccWrapper').addEventListener('click', e => { toggleSectionFromHeaderClick(e); });
+  // Ages, countdowns and the 30-minute window follow the clock while the tab stays open
+  setInterval(() => { if (currentTab === 'skcc') renderSkccTab(); }, 60000);
+
   // --- DMR tab ---
   // Live BrandMeister activity. The server reads the network's stream only while a browser shows
   // this tab (sendDmrWatch) and sends a summary every few seconds: who is talking now, and the
@@ -6589,7 +7046,7 @@
       }
     });
   }
-  ['spotsBody','potaBody','rbnBody','coloniesBody','fdBody','seBody','seHeardBody','searchBody','dmrFavRows','dmrNowRows','dmrBusyRows'].forEach(addTableQrzListener);
+  ['spotsBody','potaBody','rbnBody','coloniesBody','fdBody','seBody','seHeardBody','searchBody','dmrFavRows','dmrNowRows','dmrBusyRows','skccAirRows','skccK3yRows'].forEach(addTableQrzListener);
 
   // Ad hoc QRZ lookup inputs
   [

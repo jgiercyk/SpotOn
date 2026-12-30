@@ -179,6 +179,30 @@ const CONTEST_POLL_MS   = 6 * HOUR_MS;
 const CONTEST_LINK_RE   = /^https:\/\/www\.contestcalendar\.com\//i;
 const CONTEST_MODE_TAGS = { cw: 'CW', ssb: 'SSB', dig: 'Digital', rtty: 'RTTY' };
 
+// SKCC (Straight Key Century Club): the club's public member roster, a text file its privacy policy
+// says "can be freely downloaded" to support spotting tools. Only this one file is fetched. Do NOT
+// fetch addresses with a "?" (the K3Y schedule export), /search/ or /cgi-bin/ (the event calendar):
+// the site's robots.txt closes those to programs. The Sked page (sked.skccgroup.com) is a chat site
+// with no published feed: Spot On only links to it.
+const SKCC_SITE_NAME          = 'Straight Key Century Club';
+const SKCC_SITE_URL           = 'https://www.skccgroup.com/';
+const SKCC_ROSTER_URL         = 'https://www.skccgroup.com/membership_data/skccdata.txt';
+const SKCC_SKED_URL           = 'https://sked.skccgroup.com/';
+const SKCC_K3Y_URL            = 'https://www.skccgroup.com/k3y/';
+const SKCC_EVENT_URLS         = {                // each event's own page, opened from the SKCC tab (never fetched)
+  k3y:  SKCC_K3Y_URL,
+  wes:  'https://www.skccgroup.com/operating_activities/weekend_sprintathon/',
+  sks:  'https://www.skccgroup.com/operating_activities/weekday_sprint/',
+  skse: 'https://www.skccgroup.com/operating_activities/skse/',
+};
+const SKCC_ROSTER_POLL_MS     = DAY_MS;
+const SKCC_ROSTER_MIN_MEMBERS = 1000;            // fewer readable members than this is not the roster
+const SKCC_ROSTER_COLUMNS     = ['SKCCNR', 'CALL', 'NAME', 'SPC'];   // columns the roster must have
+const SKCC_NUMBER_RE          = /^\d{1,6}[CTS]?$/;                    // 1234, 1234C, 1234T, 1234S
+const SKCC_FORMER_CALL_RE     = /\/(SK|EX)$/;    // roster marks for calls no longer held by that member
+const SKCC_FIELD_MAX_CHARS    = 40;
+const SKCC_EVENT_CALL_RE      = /^K3Y\//;        // K3Y/4 is the event station, not a member's own call
+
 // DMR activity: BrandMeister's public "last heard" stream (socket.io over WebSocket — the feed its
 // own Hoseline web player uses). Opened only while a browser is showing the DMR tab. Do NOT fetch
 // BrandMeister's dashboard web pages (they refuse scripted access) and do NOT connect to Hoseline's
@@ -719,7 +743,8 @@ function handleRawSpot(rawLine, sourceName) {
 // left out; heardAt = the spot's own UTC time (epoch ms), so an old history spot does not look new.
 function publicSpotOf(spot) {
   const { _receivedAt, _heardAt, _seNoted, ...publicSpot } = spot;
-  return { ...publicSpot, heardAt: _heardAt };
+  // skcc: the SKCC member this CW spot is of ({ nr, name, spc }); left out of the message when none
+  return { ...publicSpot, heardAt: _heardAt, skcc: skccMemberFor(spot.call, spot.mode) };
 }
 
 // The most recent spots, oldest first, for a browser that has just (re)connected
@@ -1338,7 +1363,7 @@ function onRbnData(srcName, chunk) {
     const spot = parseRbnSpot(trimmed, srcName);
     if (spot) {
       if (src.status === 'logging_in') setRbnLive(src);
-      broadcast({ type: 'rbn_spot', data: spot });
+      broadcast({ type: 'rbn_spot', data: { ...spot, skcc: skccMemberFor(spot.heardCall, spot.mode) } });
       noteSeHeard({ call: spot.heardCall, freq: spot.freq, band: spot.band, mode: spot.mode,
                     spotter: spot.skimmerCall, source: srcName, comment: '' });
     }
@@ -3808,6 +3833,69 @@ function startContestPolling() {
   keepFetching('contests', pollContests, CONTEST_POLL_MS, () => !!contestHealth.error);
 }
 
+// --- SKCC member roster ---
+// Fetched once the server is listening and every SKCC_ROSTER_POLL_MS (not tied to Connect). The
+// roster stays on the server (31,000 members): each CW spot sent to the browser carries the member
+// it belongs to, and the SKCC tab is built in the browser from those spots.
+
+let skccMembers = new Map();   // callsign -> { nr, name, spc }
+const skccHealth = { name: SKCC_SITE_NAME, status: 'LOADING', lastRefresh: 0, members: 0, error: null };
+
+// Roster text -> Map of callsign -> { nr, name, spc }. The file is one member per line, fields
+// separated by "|", first line naming the columns. Throws when it is not the roster.
+function parseSkccRoster(text) {
+  const lines = String(text).split(/\r?\n/);
+  const cols = lines[0].trim().split('|');
+  const at = Object.fromEntries(SKCC_ROSTER_COLUMNS.map(name => [name, cols.indexOf(name)]));
+  if (SKCC_ROSTER_COLUMNS.some(name => at[name] < 0)) throw new Error('The site sent something that is not the SKCC member list');
+  const clean = s => String(s || '').trim().slice(0, SKCC_FIELD_MAX_CHARS);
+  const members = new Map();
+  for (let i = 1; i < lines.length; i++) {
+    const f = lines[i].split('|');
+    const nr = clean(f[at.SKCCNR]).toUpperCase();
+    const call = clean(f[at.CALL]).toUpperCase();
+    // A call marked /SK or /EX is no longer that member's: the callsign may belong to someone else now
+    if (!SKCC_NUMBER_RE.test(nr) || !CALLSIGN_RE.test(call) || SKCC_FORMER_CALL_RE.test(call)) continue;
+    members.set(call, { nr, name: clean(f[at.NAME]), spc: clean(f[at.SPC]) });
+  }
+  if (members.size < SKCC_ROSTER_MIN_MEMBERS) throw new Error(`Only ${members.size} members could be read from the SKCC member list (the file may have changed)`);
+  return members;
+}
+
+// The SKCC member a CW spot belongs to, or undefined. SKCC is a CW club: a member spotted on FT8 or
+// voice is not SKCC activity. A portable call (W1AW/4, VE3/W1AW) is matched on its member part.
+function skccMemberFor(call, mode) {
+  if (mode !== 'CW' || !skccMembers.size) return undefined;
+  const c = String(call || '').toUpperCase();
+  if (SKCC_EVENT_CALL_RE.test(c)) return undefined;
+  if (skccMembers.has(c)) return skccMembers.get(c);
+  const part = c.split('/').sort((a, b) => b.length - a.length).find(p => skccMembers.has(p));
+  return part ? skccMembers.get(part) : undefined;
+}
+
+function skccPayload() {
+  return { health: { ...skccHealth }, siteName: SKCC_SITE_NAME, siteUrl: SKCC_SITE_URL, skedUrl: SKCC_SKED_URL, k3yUrl: SKCC_K3Y_URL, eventUrls: SKCC_EVENT_URLS };
+}
+
+async function pollSkccRoster() {
+  try {
+    skccMembers = parseSkccRoster(await httpGet(SKCC_ROSTER_URL));
+    Object.assign(skccHealth, { status: 'OK', lastRefresh: Date.now(), members: skccMembers.size, error: null });
+    httpLog('SKCC', `SKCC member list loaded: ${skccMembers.size} members`);
+  } catch (e) {
+    // Keep the last good roster in use; the tab's source line says it is not fresh
+    const why = e.message || e.code || 'site could not be reached';
+    Object.assign(skccHealth, { status: skccMembers.size ? 'STALE' : 'FAILED', error: why });
+    console.error(`[skcc] member list not updated: ${why}`);
+    httpLog('SKCC', `SKCC member list not updated: ${why}`);
+  }
+  broadcast({ type: 'skcc_status', data: skccPayload() });
+}
+
+function startSkccPolling() {
+  keepFetching('skcc', pollSkccRoster, SKCC_ROSTER_POLL_MS, () => !!skccHealth.error);
+}
+
 // --- DMR activity (BrandMeister last-heard stream) ---
 // The stream carries every transmission on the network (about 20 messages a second). The server
 // keeps only group voice calls: who is talking now, and finished transmissions from the last
@@ -4176,6 +4264,7 @@ wss.on('connection', (ws) => {
   send('nets_refresh', netsPayload());   // always: a browser must see FAILED/STALE health even with no nets
   if (newsHealth.size)                               send('news_refresh', newsPayload());
   if (contestHealth.status !== 'LOADING')            send('contests_refresh', contestsPayload());
+  send('skcc_status', skccPayload());    // always: the SKCC tab needs its links and the roster's state
 
   ws.on('message', (raw) => {
     let msg;
@@ -4203,6 +4292,7 @@ function startBackgroundFetches() {
   startNetsPolling();
   startNewsPolling();
   startContestPolling();
+  startSkccPolling();
 }
 
 server.on('error', (e) => {
