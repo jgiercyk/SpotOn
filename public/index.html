@@ -321,7 +321,7 @@
   .mode-Voice   { background: #002200; color: #44cc44; border: 1px solid #224422; }
   .mode-Unknown { background: #1a1a1a; color: #9aa4b4;    border: 1px solid #333; }
 
-  th[data-col], th[data-pcol], th[data-scol], th[data-rcol], th[data-sdcol], th[data-fdcol], th[data-dcol] { cursor: pointer; }
+  th[data-col], th[data-pcol], th[data-scol], th[data-rcol], th[data-sdcol], th[data-fdcol], th[data-dcol], th[data-ccol], th[data-secol] { cursor: pointer; }
   th[data-col]:hover, th[data-pcol]:hover, th[data-scol]:hover, th[data-rcol]:hover, th[data-sdcol]:hover, th[data-fdcol]:hover, th[data-dcol]:hover { color: #aad4ff; }
   th.sort-asc::after  { content: ' ▲'; font-size: 11px; }
   th.sort-desc::after { content: ' ▼'; font-size: 11px; }
@@ -348,6 +348,12 @@
   td.qrz-link:hover { text-decoration: underline; }
   td.park-link { cursor: pointer; color: #88aacc !important; }
   td.park-link:hover { text-decoration: underline; }
+  /* The park name opens the park's page on the POTA site; it keeps the cell's own color */
+  a.park-site-link { color: inherit; text-decoration: none; }
+  a.park-site-link:hover { text-decoration: underline; }
+  /* Everything that does something when clicked shows the hand: links, and rows or names that open a popup */
+  a[href], span.qrz-link, .nets-name-link, tr[data-eidx] td, tr[data-eventid] td, tr[data-netid] td { cursor: pointer; }
+  a.net-action-btn { text-decoration: none; }
 
   /* Source type chips in search results */
   .src-chip {
@@ -587,8 +593,7 @@
   #seHeardTable th:nth-child(7) { width: 8%; }  #seHeardTable th:nth-child(8) { width: 5%; }
   #seHeardTable th:nth-child(9) { width: 8%; }
   #seHealthTable th:nth-child(1) { width: 15%; } #seHealthTable th:nth-child(8) { width: 34%; }
-  #seHeardTable td, #seHealthTable td { cursor: default; }
-  #seHeardBody tr { cursor: pointer; }
+  #seHealthTable td { cursor: default; }
   .se-heard-fresh { color:#44ee44; font-weight:700; }
   .se-health-summary { font-weight:400; font-size:11px; text-transform:none; letter-spacing:0; }
   .se-src-extra { color:#8aa8d8; font-size:11px; margin-left:4px; }
@@ -696,7 +701,6 @@
   .skcc-events th:nth-child(2) { width: 22%; }
   .skcc-events th:nth-child(3), .skcc-events th:nth-child(4) { width: 125px; }
   #skccFilterText { width: 170px; }
-  #skccSkedLink { text-decoration: none; }
 
   /* Active Nets tab */
   #netsWrapper { flex: 1; overflow-y: auto; display: none; flex-direction: column; }
@@ -1049,6 +1053,7 @@
     <input type="text" class="qrz-lookup-input" id="potaQrzInput" placeholder="lookup…" maxlength="20">
     <button class="btn-qrz-inline" id="potaBtnQrzLookup">Lookup</button>
   </div>
+  <a id="potaAwardsLink" class="net-action-btn" target="_blank" rel="noopener noreferrer" title="Opens the awards page on the Parks on the Air site in a new browser tab">POTA awards &#8599;</a>
   <span id="potaSpotCount" class="spot-count">0 spots</span>
 </div>
 
@@ -1534,6 +1539,7 @@
   <button id="skccBtnClear">Clear</button>
   <span class="filter-sep">|</span>
   <a id="skccSkedLink" class="net-action-btn" target="_blank" rel="noopener noreferrer" title="Opens the SKCC Sked page, the club's own chat and scheduling page, in a new browser tab">Open SKCC Sked page &#8599;</a>
+  <a id="skccSiteLink" class="net-action-btn" target="_blank" rel="noopener noreferrer" title="Opens the SKCC web site, where the club's awards are described, in a new browser tab">SKCC website &#8599;</a>
   <button id="skccBtnK3y" title="Shows or hides the K3Y Straight Key Month chart. It shows by itself in January.">Show K3Y chart</button>
   <span id="skccCount" class="spot-count"></span>
 </div>
@@ -2514,8 +2520,8 @@
     se:       'Special Events',
     contests: 'Contests',
     nets:     'Active Nets',
-    pota:     'POTA',
     skcc:     'SKCC',
+    pota:     'POTA',
     news:     'News',
     rbn:      'RBN',
     dmr:      'DMR',
@@ -3628,7 +3634,7 @@
         <td class="freq">${esc(s.freq)}</td>
         <td class="call${qc}" data-qrz="${esc(s.activator)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s.activator)}"` : ''}>${esc(s.activator)}</td>
         <td class="park${s.reference?' park-link':''}" data-parkref="${esc(s.reference)}"${s.reference ? ` title="View POTA park: ${esc(s.reference)}"` : ''}>${esc(s.reference)}</td>
-        <td class="parkname" title="${esc(s.parkName)}">${esc(s.parkName)}</td>
+        <td class="parkname" title="${esc(s.parkName)}">${s.reference ? `<a class="park-site-link" href="${esc(potaParkUrl(s.reference))}" target="_blank" rel="noopener noreferrer">${esc(s.parkName)}</a>` : esc(s.parkName)}</td>
         <td class="loc">${esc(s.location)}</td>
         <td class="comment" title="${esc(s.comments)}">${esc(s.comments)}</td>
         <td class="spotter${qc}" data-qrz="${esc(s.spotter)}"${qrzEnabled ? ` title="QRZ lookup: ${esc(s.spotter)}"` : ''}>${esc(s.spotter)}</td>`;
@@ -4650,6 +4656,12 @@
     return `NOT A DUPE: no ${call} contact on ${what} ${win}`.trim();
   }
 
+  // Pages on the Parks on the Air site (opened in the browser, never fetched)
+  const POTA_PARK_URL   = 'https://pota.app/#/park/';
+  const POTA_AWARDS_URL = 'https://pota.app/user/achievements/progress';   // the user's own awards progress; the site asks for a login when needed
+  function potaParkUrl(ref) { return POTA_PARK_URL + encodeURIComponent(String(ref).trim().toUpperCase()); }
+  document.getElementById('potaAwardsLink').href = POTA_AWARDS_URL;
+
   async function doParkLookup(ref) {
     if (!ref) return;
     ref = ref.trim().toUpperCase();
@@ -4675,7 +4687,7 @@
         `<div class="qrz-row"><span class="qrz-lbl">${esc(l)}</span><span class="qrz-val">${esc(v)}</span></div>`
       ).join('');
       const link = document.getElementById('parkPopupLink');
-      link.href = `https://pota.app/#/park/${encodeURIComponent(ref)}`;
+      link.href = potaParkUrl(ref);
       link.classList.remove('hidden');
     } catch (e) { document.getElementById('parkPopupMsg').textContent = plainError(e); }
   }
@@ -6682,6 +6694,9 @@
     const sked = document.getElementById('skccSkedLink'), url = safeUrl(skccData.skedUrl);
     sked.style.display = url ? '' : 'none';
     if (url) sked.href = url;
+    const home = document.getElementById('skccSiteLink'), homeUrl = safeUrl(skccData.siteUrl);
+    home.style.display = homeUrl ? '' : 'none';
+    if (homeUrl) home.href = homeUrl;
   }
 
   function skccAirEmptyText(total) {

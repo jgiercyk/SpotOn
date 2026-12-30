@@ -144,7 +144,7 @@ Bottom of the window: the lesson bar — EVERY DAY'S A SCHOOL DAY | a short less
 
 Clock bar: UTC clock | Local clock | Solar SSN {n} | SFI {n} | A {n} | Kp {n} | X-Ray {class} | Search All [input ✕] [Search]
 
-Tabs: Live Spots | Special Events | Contests | Active Nets | POTA | SKCC | News | RBN | DMR | 13 Colonies | Field Day | Console | Search
+Tabs: Live Spots | Special Events | Contests | Active Nets | SKCC | POTA | News | RBN | DMR | 13 Colonies | Field Day | Console | Search
 
 Tab order is user-configurable and persisted in localStorage. See **Tab Order** section.
 
@@ -177,6 +177,8 @@ Links, clickable callsigns, and interactive elements must be visually obvious.
 **Narrow windows.** The tab bar wraps onto a second row (`flex-wrap`) instead of cutting tabs off; the header title does not wrap; the status badge is truncated with an ellipsis and its full text is the tooltip (`badge.title`). The clock bar wraps only below 1000 px; at 1000 px and wider it stays on one row (a message arriving after load must not push the tabs down from under the pointer) and the solar age/warning is the part that gives way, with its full text as the tooltip; from 1000 to 1149 px the bar's gaps shrink and the "Solar" label is hidden so a short warning ("Solar data old") fits whole. Below 1400 px width the Live Spots **Raw** column is hidden (CSS media query on the `raw-col` header class and the `raw` cells, never a column number) so Source fits; it shows again on wide windows. Verify layout changes at 853, 1024 and 1280 px width.
 
 **Worked / wanted lights** (13 Colonies, Field Day `.mat-light`): color is not the only cue — *wanted* is a hollow ring in light red (`#ff5a5a`), *worked* is a filled green dot (`#22cc66`). Script class names stay `wanted` / `worked`.
+
+**Hand cursor.** Everything that does something when clicked shows the hand (`cursor: pointer`): links (`a[href]`), sortable column headers (every `th[data-…col]` kind), clickable callsigns and parks, rows and names that open a popup (Special Events, Heard Today, Active Nets), lights, stars and buttons. New clickable things must do the same. Tab buttons are the one exception (see Tab Order).
 
 **Scrollbars** are styled app-wide (`scrollbar-color`) to match the dark theme.
 
@@ -399,7 +401,7 @@ Rules shared by every table (Live Spots, POTA, RBN, Search, 13 Colonies, Field D
 
 **Live Spots:** Band, Mode, Source, Freeform Search, US Spotters Only (K/N/W/A prefix).
 
-**POTA:** Band, Mode, Activator, Park, Location, Freeform Search.
+**POTA:** Band, Mode, Activator, Park, Location, Freeform Search. In the table the Park reference opens the park popup; the **Park Name** is a link to that park's page on the POTA site (`potaParkUrl`, new browser tab). The filter bar ends with a **POTA awards** link (`POTA_AWARDS_URL`, the user's own awards progress on pota.app; the site asks for a login when needed). Both are only opened in the browser, never fetched.
 
 **RBN:** Two layers:
 1. Skimmer filter: All Skimmers, Nearest (5/10/25), Within Distance (100/250/500/1000 mi), Region, Favorites, Individual.
@@ -823,8 +825,8 @@ Each tab has a stable internal ID (`TAB_DEFS` in index.html) distinct from its v
 | se | Special Events |
 | contests | Contests |
 | nets | Active Nets |
-| pota | POTA |
 | skcc | SKCC |
+| pota | POTA |
 | news | News |
 | rbn | RBN |
 | dmr | DMR |
@@ -842,7 +844,7 @@ On startup:
 
 Tab bar is rebuilt dynamically by `renderTabBar()` — do not add static event listeners to individual tab buttons. The tab bar uses a single delegated click listener on `#tabBar` for switching; drag handlers are attached directly inside `renderTabBar()`. Tab buttons use `cursor: default` — the draggable attribute would otherwise produce an open-hand cursor, so `cursor: default` is set explicitly on `.tab-btn` and overrides it. Only `.tab-btn.dragging` uses `cursor: grabbing`.
 
-Default order: spots → se → contests → nets → pota → skcc → news → rbn → dmr → colonies → fd → console → search.
+Default order: spots → se → contests → nets → skcc → pota → news → rbn → dmr → colonies → fd → console → search.
 
 ## Drag-and-Drop Reordering
 
@@ -1148,6 +1150,7 @@ Tab ID: `skcc`. Label: `SKCC`. Participates in custom tab ordering. The Straight
 * **K3Y Straight Key Month** (January): 19 lights — `K3Y/0`–`K3Y/9`, `K3Y/KH6`, `K3Y/KL7`, `K3Y/KP4` and the six continents (AF AS EU NA OC SA) — with Basic (10) / Full (13) / Grand (19) sweep counts, and the spots of areas not yet worked. US areas are matched by callsign (`K3Y_CALL_RE`) in Live Spots and RBN. Stations outside the US use their own call and send "CQ SKM": in season a member's spot whose comment says SKM or K3Y is listed as area `DX`, and the user marks the continent (the roster has no continent). Worked marks are saved as `dxspots_k3y_worked` `{ year, areas }` and belong to one January — a new year's chart starts empty. The section shows by itself from December 25 through January (`k3ySeason`); otherwise the **Show K3Y chart** button shows it. The club's page gives the start (January 2 UTC); the end is taken as the last minute of January UTC.
 * **SKCC Events** (`SKCC_EVENTS`, computed from the clock — nothing is fetched): K3Y (January 2–31), WES (second Saturday 1200 UTC to Sunday 2359 UTC), SKS (fourth Wednesday 0000–0200 UTC), SKSE (first Thursday, 2000–2200 UTC November–March, 1900–2100 UTC April–October). Rules are from the club's event pages (read 2026-12-29); each event name links to its page (`SKCC_EVENT_URLS`). An event that is on shows a banner; for SKS, which forbids spotting help, the banner is amber and says not to use the list, the RBN or the Sked page while taking part.
 * Source line: member count and age, or NOT UPDATED with the reason.
+* **SKCC website** in the filter bar opens the club's home page (`SKCC_SITE_URL`, sent as `siteUrl`) in the browser — the club has no single awards page to link to.
 
 - WS message `skcc_status` `{ health: { status, lastRefresh, members, error }, siteName, siteUrl, skedUrl, k3yUrl, eventUrls }` — sent to every new browser and after each roster fetch.
 - Not built: award progress from the HRD log (Centurion / Tribune / Senator counts), the K3Y operator schedule, other club events (SKSA, QSO Party, Slow Speed Saunter, Brag).
