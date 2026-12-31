@@ -42,6 +42,7 @@ When making changes:
 * Keep configuration simple and centralized.
 * Prefer clear, maintainable code over clever code.
 * Update this file when project assumptions change.
+* **Every change to the program updates the Help pages in the same piece of work** (owner's standing rule): the User Manual, the Quick Reference Sheet and, where it touches first use, the Quick Start, plus any screenshot that no longer matches. See Help Pages. A change is not finished until they agree with the program.
 * Follow the owner's standing engineering rules in `C:\TradeAdvisor\boilerplate.md` (read-only — never edit that file). How they apply here is summarized under "Engineering Rules As Applied Here".
 
 Claude should learn from the current implementation and avoid repeating earlier mistakes.
