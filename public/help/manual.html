@@ -83,6 +83,7 @@
     <li><strong>Sort a table</strong> by clicking a column heading. The first click sorts one way, the second click the other way, the third click puts the table back in its normal order. A small arrow shows which column is in charge.</li>
     <li><strong>Make a column wider</strong> by dragging the line between two headings.</li>
     <li><strong>Filter</strong> with the boxes above the table. <span class="btn">Clear</span> removes every filter on that tab. The count at the right says how many rows are shown out of how many there are.</li>
+    <li><strong>The Band list</strong> is the same on every tab that has one: <strong>All Bands</strong>, then <strong>HF</strong> (160 through 6 meters together), <strong>VHF</strong> (2 meters and anything higher), then each band by itself, and at the bottom <strong>Other</strong>, for things that have no frequency at all, such as a net held over the internet. The Shortwave tab is the exception: its Band list holds the shortwave broadcast bands.</li>
     <li><strong>An empty table always says why</strong> it is empty, for example "Press Connect (top left) to start receiving spots" or "No spots match the filters. Press Clear to see all 92."</li>
     <li><strong>Click a callsign</strong> to look the station up, if you have turned on <a href="#qrz">QRZ lookups</a> or <a href="#dupe">dupe checking</a>.</li>
     <li><strong>Links open in a new browser tab</strong>, so Spot On stays where it was.</li>
@@ -100,6 +101,7 @@
     <tr><td><span class="dot bg-amber"></span>Orange</td><td>Some sources work and some do not. The ones that do not are named. Spot On keeps trying them.</td></tr>
     <tr><td><span class="dot bg-red"></span>Red</td><td>No source is working. Usually the internet connection.</td></tr>
   </table>
+  <p><strong>PSK Reporter</strong> is listed in the oval with your spot sources. It is the live feed behind the band strip; it runs by itself, without Connect, once a Home Grid is set. If it stops working while you are connected the oval turns orange and names it. The last lines you see when you rest the mouse on the oval always say how that feed is doing.</p>
   <p>Rest the mouse on the oval to read the reason for each source that is not working. You do not need to do anything: Spot On retries by itself, a little less often each time. <span class="btn stop">Disconnect</span> stops everything, including the retrying.</p>
   <p>Several tabs do not need Connect at all: Contests, Active Nets, News, Shortwave, DMR, the solar numbers and the band strip load by themselves.</p>
 
@@ -115,6 +117,16 @@
   </table>
   <p>Each number is <span class="green">green</span> when it is good for radio, <span class="amber">amber</span> when fair, <span class="red">red</span> when poor. The numbers are refreshed every 15 minutes. If they cannot be loaded, a short amber note such as "Solar data old" appears beside them.</p>
 
+  <h3>MUF and LUF</h3>
+  <p>After the solar numbers come two frequencies in MHz, worked out for where you live:</p>
+  <table>
+    <tr><td>MUF</td><td>Maximum usable frequency. The highest frequency the sky should send back to Earth right now, on a long hop of about 3,000 km. Above it, signals pass out into space.</td></tr>
+    <tr><td>LUF</td><td>Lowest usable frequency. Below it, signals are absorbed on the way. It is highest around midday and almost nothing at night.</td></tr>
+  </table>
+  <p>The bands between the two are the ones to try. <strong>Click either number</strong> to see both plotted over the next 24 hours; the shaded part between the lines is what should be usable. Move the mouse over the chart to read any moment, with the ham bands that fall in between. Close it with ✕, Escape or a click anywhere else.</p>
+  <figure><img src="img/muf-luf.png" alt="The chart of MUF and LUF over the next 24 hours"><figcaption>MUF and LUF over the next 24 hours. The bottom of the chart shows the time in UTC and in your own time.</figcaption></figure>
+  <div class="warn">MUF and LUF are <strong>estimates</strong>, a rule of thumb from the sunspot number, the solar flux and the height of the sun where you are. They are not measurements, and they need your <strong>Home Grid</strong> (in Configure); without it they show "--".</div>
+
   <h3>Band strip</h3>
   <p>The row marked <strong>BANDS</strong> has one mark for each band from 160 to 6 meters.</p>
   <table>
@@ -128,7 +140,7 @@
     <li>Rest the mouse on a band to see why it has that color, and which countries are being heard.</li>
     <li>Click a band to open Live Spots showing only that band.</li>
     <li>Click the label to switch between <strong>BANDS · WORLD</strong> (busy anywhere) and <strong>BANDS · NEAR ME</strong> (heard by receivers near you). "Near me" needs your Home Grid in Configure.</li>
-    <li>The <strong>PSK</strong> mark at the end is green when the live feed from PSK Reporter is working. That feed also needs your Home Grid.</li>
+    <li>With a Home Grid set, the strip also counts stations being heard right now around you, from the <strong>PSK Reporter</strong> live feed. Whether that feed is working is shown with the other sources, in the status oval at the top right.</li>
   </ul>
 
   <h3>Search All</h3>
@@ -224,9 +236,9 @@
   <ul>
   <p>The filters are on two rows. The top row chooses what to list; the bottom row has two outlined boxes, <strong>Chance of hearing</strong> and <strong>Kind of station</strong>.</p>
   <ul>
-    <li><strong>Show:</strong> how far ahead to look. <em>On the air now</em>; <em>Now and the next hour</em>; now and the next 4, 8, 12, 16 or 20 hours; or <em>The whole day</em>.</li>
+    <li><strong>Show:</strong> how far ahead to look. <em>On the air now</em>; <em>Now and the next hour</em>; now and the next 4, 8, 12, 16, 20 or 24 hours; or <em>Today</em>, which lists the whole of today (UTC), including what has already finished.</li>
     <li><strong>Band, Language, Beamed to, Search.</strong></li>
-    <li><strong>Station:</strong> the stations in the list below, in alphabetical order. Pick one to see only that station. The number after each name is how many of its broadcasts are listed. The list follows your other choices, so choose the time and language first.</li>
+    <li><strong>Station:</strong> the stations in the list below, in alphabetical order. Pick one to see only that station. The number after each name is how many of its broadcasts are listed. The list follows your other choices, so choose the time and language first. If you change another choice and your station is no longer among those listed, the Station list goes back to <em>All stations</em>.</li>
     <li><strong>Chance of hearing:</strong> pick <em>More than 2 stars</em> (or any other number) to keep only the better-rated stations; <em>Any number of stars</em> leaves nothing out. Tick <strong>Hide stations with no stars</strong> to drop the ones rated nothing at all. Both need your Home Grid.</li>
     <li><strong>Kind of station:</strong> <em>Broadcast stations only</em> (how it starts) leaves out the utility stations, which are not broadcasters. <em>Broadcast and utility stations</em> lists everything. Under <em>Utility stations only</em> you can see one kind on its own: ships and coast stations, aircraft stations, weather fax and data, numbers and mystery stations, or pirates, beacons and others. The kinds are a best guess.</li>
     <li><strong>Clear</strong> puts every choice on both rows back to how it started.</li>

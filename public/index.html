@@ -153,11 +153,7 @@
   #schoolCard .school-card-foot { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #bfc7d5; }
   #schoolCard .school-card-foot span { flex: 1; }
   /* PSK Reporter live feed mark: green = live, struck through = not live (the tooltip says why) */
-  .band-psk { padding: 1px 3px; letter-spacing: 0.06em; cursor: help; color: #8f9bb0; }
-  .band-psk.psk-ok   { color: #22cc66; }
-  .band-psk.psk-wait { color: #bfc7d5; }
-  .band-psk.psk-down { color: #ffb74d; text-decoration: line-through; }
-  .band-psk.psk-idle { text-decoration: line-through; }
+
   #bandStripRow {
     display: none; background: #0f0f1e; border-bottom: 1px solid #1a1a3a; padding: 3px 14px;
     font-family: Consolas, monospace; flex-shrink: 0;
@@ -165,6 +161,33 @@
   #bandStripRow.in-use { display: flex; }
 
   /* Propagation tooltip popup */
+  /* MUF and LUF: two clickable numbers in the solar bar, and the card with their 24-hour chart */
+  .prop-metric.prop-click { cursor: pointer; color: #bfc7d5; }
+  .prop-metric.prop-click .pm-val { color: #e6e6e6; }
+  #mufCard { display: none; position: fixed; left: 50%; top: 74px; transform: translateX(-50%); width: min(780px, calc(100vw - 24px)); max-height: calc(100vh - 130px); overflow-y: auto; background: #1a1a2e; border: 1px solid #3a4a6a; border-radius: 6px; padding: 16px 18px; z-index: 950; box-shadow: 0 6px 24px rgba(0,0,0,0.6); color: #e6e6e6; font-size: 13px; line-height: 1.5; }
+  #mufCard p { margin: 6px 0; color: #bfc7d5; }
+  #mufCard .muf-title { color: #7eb8f7; font-weight: 700; font-size: 15px; padding-right: 30px; }
+  #mufCard .muf-close { position: absolute; right: 10px; top: 8px; background: none; border: none; color: #bfc7d5; font-size: 16px; cursor: pointer; padding: 4px 8px; }
+  #mufCard .muf-close:hover { color: #fff; }
+  #mufCard .muf-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 0 2px; font-size: 12px; color: #e6e6e6; }
+  .muf-key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+  .muf-key.muf-key-area { height: 10px; background: rgba(51, 140, 237, 0.22); border: 1px solid rgba(51, 140, 237, 0.5); }
+  #mufChart { display: block; width: 100%; height: auto; margin-top: 4px; }
+  #mufChart .muf-grid { stroke: #2a3040; stroke-width: 1; }
+  #mufChart .muf-tick { stroke: #7a8599; stroke-width: 1; }
+  #mufChart .muf-axis { fill: #8f9bb0; font-size: 11px; font-family: inherit; }
+  #mufChart .muf-local { fill: #8f9bb0; }
+  #mufChart .muf-name { fill: #e6e6e6; font-size: 12px; font-weight: 700; paint-order: stroke; stroke: #1a1a2e; stroke-width: 3px; }
+  #mufChart .muf-area { fill: rgba(51, 140, 237, 0.13); stroke: none; }
+  #mufChart .muf-cross { stroke: #8f9bb0; stroke-width: 1; }
+  #mufChart .muf-dot { stroke: #1a1a2e; stroke-width: 2; }
+  #mufChart #mufHit { cursor: crosshair; }
+  #mufCard .muf-readout { background: #12121f; border: 1px solid #2a2a4a; border-radius: 4px; padding: 6px 10px; margin: 4px 0 8px; font-size: 13px; color: #e6e6e6; min-height: 34px; }
+  #mufCard details summary { cursor: pointer; color: #7eb8f7; font-size: 12px; }
+  #mufCard .muf-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12px; }
+  #mufCard .muf-table th, #mufCard .muf-table td { text-align: left; padding: 2px 8px 2px 0; border-bottom: 1px solid #2a2a4a; color: #e6e6e6; }
+  #mufCard .muf-table th { color: #8f9bb0; font-weight: 600; }
+  #mufCard .muf-note { font-size: 12px; color: #8f9bb0; }
   #propTooltip {
     position: fixed; z-index: 9000;
     background: #10162a; border: 1px solid #2a3a5a;
@@ -241,17 +264,19 @@
   .btn-input-clear.visible { display: block; }
   .btn-input-clear:hover { color: #bfc7d5; background: none; }
 
+  /* The tabs are drawn as tabs: a row of raised boxes with rounded tops standing on a line; the one
+     in use is lit, has a blue top edge and is joined to the page under it (its bottom edge covers the line). */
   #tabBar {
-    background: #111; border-bottom: 1px solid #222;
-    display: flex; flex-wrap: wrap; padding: 0 12px; flex-shrink: 0;
+    background: #0b0b0e; border-bottom: 1px solid #3f5078;
+    display: flex; flex-wrap: wrap; align-items: flex-end; padding: 5px 12px 0; gap: 4px 3px; flex-shrink: 0;
   }
   .tab-btn {
-    padding: 6px 16px; font-size: 12px; background: none;
-    border: none; border-bottom: 2px solid transparent; border-radius: 0;
-    color: #8a9bb0; transition: color 0.15s;
+    padding: 5px 13px 6px; font-size: 12px; background: #1b1f2b;
+    border: 1px solid #39435a; border-bottom: none; border-top: 3px solid #39435a; border-radius: 7px 7px 0 0;
+    color: #bfc7d5; transition: color 0.15s, background 0.15s; margin-bottom: 0;
   }
-  .tab-btn:hover  { background: none; color: #bfc7d5; }
-  .tab-btn.active { color: #7eb8f7; border-bottom-color: #7eb8f7; }
+  .tab-btn:hover  { background: #283049; color: #ffffff; border-color: #55648a; }
+  .tab-btn.active { background: #141414; color: #9fd0ff; border-color: #5a6fa0; border-top-color: #7eb8f7; margin-bottom: -1px; padding-bottom: 7px; }
 
   .filter-bar {
     background: #141414; border-bottom: 1px solid #222;
@@ -1018,6 +1043,10 @@
     <span class="prop-metric prop-unknown" data-metric="kp"  id="propKp">Kp <span class="pm-val">--</span></span>
     <span class="prop-sep">|</span>
     <span class="prop-metric prop-unknown" data-metric="xray" id="propXRay">X-Ray <span class="pm-val">--</span></span>
+    <span class="prop-sep">|</span>
+    <span class="prop-metric prop-click" data-metric="muf" id="propMUF">MUF <span class="pm-val">--</span></span>
+    <span class="prop-sep">|</span>
+    <span class="prop-metric prop-click" data-metric="luf" id="propLUF">LUF <span class="pm-val">--</span></span>
     <span class="prop-age" id="propAge"></span>
   </span>
   <span id="bandStrip"></span>
@@ -1031,6 +1060,7 @@
 </div>
 <div id="bandStripRow"></div>
 <div id="propTooltip"></div>
+<div id="mufCard" role="dialog" aria-label="MUF and LUF over the next 24 hours"></div>
 
 <div id="tabBar">
   <button class="tab-btn active" data-tab="spots">Live Spots</button>
@@ -1046,10 +1076,12 @@
 <!-- Live Spots filters -->
 <div id="filters" class="filter-bar">
   <label>Band</label>
-  <select id="filterBand"><option value="">All Bands</option>
+  <select id="filterBand" title="HF is 160m to 6m; VHF is 2m and higher; Other is anything with no frequency, such as internet and DMR nets"><option value="">All Bands</option>
+    <option value="HF">HF (160m to 6m)</option><option value="VHF">VHF (2m and up)</option>
     <option>160m</option><option>80m</option><option>60m</option><option>40m</option>
     <option>30m</option><option>20m</option><option>17m</option><option>15m</option>
     <option>12m</option><option>10m</option><option>6m</option><option>2m</option><option>70cm</option>
+    <option value="OTHER">Other (no frequency)</option>
   </select>
   <label>Mode</label>
   <select id="filterMode"><option value="">All Modes</option>
@@ -1085,7 +1117,8 @@
       <option value="720">Now and the next 12 hours</option>
       <option value="960">Now and the next 16 hours</option>
       <option value="1200">Now and the next 20 hours</option>
-      <option value="all">The whole day</option>
+      <option value="1440">Now and the next 24 hours</option>
+      <option value="all">Today</option>
     </select></span>
     <span class="swl-field"><label for="swlFilterBand">Band</label>
     <select id="swlFilterBand"><option value="">All Bands</option>
@@ -1136,10 +1169,12 @@
 <!-- POTA filters -->
 <div id="potaFilters" class="filter-bar" style="display:none">
   <label>Band</label>
-  <select id="potaFilterBand"><option value="">All Bands</option>
+  <select id="potaFilterBand" title="HF is 160m to 6m; VHF is 2m and higher; Other is anything with no frequency, such as internet and DMR nets"><option value="">All Bands</option>
+    <option value="HF">HF (160m to 6m)</option><option value="VHF">VHF (2m and up)</option>
     <option>160m</option><option>80m</option><option>60m</option><option>40m</option>
     <option>30m</option><option>20m</option><option>17m</option><option>15m</option>
     <option>12m</option><option>10m</option><option>6m</option><option>2m</option><option>70cm</option>
+    <option value="OTHER">Other (no frequency)</option>
   </select>
   <label>Mode</label>
   <select id="potaFilterMode"><option value="">All Modes</option>
@@ -1202,10 +1237,12 @@
   </div>
   <span class="filter-sep">|</span>
   <label>Band</label>
-  <select id="rbnFilterBand"><option value="">All Bands</option>
+  <select id="rbnFilterBand" title="HF is 160m to 6m; VHF is 2m and higher; Other is anything with no frequency, such as internet and DMR nets"><option value="">All Bands</option>
+    <option value="HF">HF (160m to 6m)</option><option value="VHF">VHF (2m and up)</option>
     <option>160m</option><option>80m</option><option>60m</option><option>40m</option>
     <option>30m</option><option>20m</option><option>17m</option><option>15m</option>
     <option>12m</option><option>10m</option><option>6m</option><option>2m</option><option>70cm</option>
+    <option value="OTHER">Other (no frequency)</option>
   </select>
   <label>Mode</label>
   <select id="rbnFilterMode"><option value="">All Modes</option>
@@ -1246,10 +1283,12 @@
   <label>State</label>
   <input type="text" class="short-input" id="seFilterState" placeholder="TX…" maxlength="4">
   <label>Band</label>
-  <select id="seFilterBand"><option value="">All Bands</option>
+  <select id="seFilterBand" title="HF is 160m to 6m; VHF is 2m and higher; Other is anything with no frequency, such as internet and DMR nets"><option value="">All Bands</option>
+    <option value="HF">HF (160m to 6m)</option><option value="VHF">VHF (2m and up)</option>
     <option>160m</option><option>80m</option><option>60m</option><option>40m</option>
     <option>30m</option><option>20m</option><option>17m</option><option>15m</option>
     <option>12m</option><option>10m</option><option>6m</option><option>2m</option><option>70cm</option>
+    <option value="OTHER">Other (no frequency)</option>
   </select>
   <label>Search</label>
   <input type="text" id="seFilterText" placeholder="callsign, event title, location…" maxlength="100">
@@ -1333,10 +1372,12 @@
     <option value="STALE">Stale</option>
   </select>
   <label>Band</label>
-  <select id="netsFilterBand"><option value="">All Bands</option>
+  <select id="netsFilterBand" title="HF is 160m to 6m; VHF is 2m and higher; Other is anything with no frequency, such as internet and DMR nets"><option value="">All Bands</option>
+    <option value="HF">HF (160m to 6m)</option><option value="VHF">VHF (2m and up)</option>
     <option>160m</option><option>80m</option><option>60m</option><option>40m</option>
     <option>30m</option><option>20m</option><option>17m</option><option>15m</option>
     <option>12m</option><option>10m</option><option>6m</option><option>2m</option><option>70cm</option>
+    <option value="OTHER">Other (no frequency)</option>
   </select>
   <label>Mode</label>
   <select id="netsFilterMode"><option value="">All Modes</option>
@@ -1627,10 +1668,12 @@
 <!-- SKCC filters -->
 <div id="skccFilters" class="filter-bar" style="display:none">
   <label>Band</label>
-  <select id="skccFilterBand"><option value="">All Bands</option>
+  <select id="skccFilterBand" title="HF is 160m to 6m; VHF is 2m and higher; Other is anything with no frequency, such as internet and DMR nets"><option value="">All Bands</option>
+    <option value="HF">HF (160m to 6m)</option><option value="VHF">VHF (2m and up)</option>
     <option>160m</option><option>80m</option><option>60m</option><option>40m</option>
     <option>30m</option><option>20m</option><option>17m</option><option>15m</option>
     <option>12m</option><option>10m</option><option>6m</option><option>2m</option><option>70cm</option>
+    <option value="OTHER">Other (no frequency)</option>
   </select>
   <label title="Centurion, Tribune and Senator are the club's award levels">Level</label>
   <select id="skccFilterLevel">
@@ -1713,10 +1756,12 @@
 <!-- 13 Colonies filters -->
 <div id="coloniesFilters" class="filter-bar" style="display:none">
   <label>Band</label>
-  <select id="colFilterBand"><option value="">All Bands</option>
+  <select id="colFilterBand" title="HF is 160m to 6m; VHF is 2m and higher; Other is anything with no frequency, such as internet and DMR nets"><option value="">All Bands</option>
+    <option value="HF">HF (160m to 6m)</option><option value="VHF">VHF (2m and up)</option>
     <option>160m</option><option>80m</option><option>60m</option><option>40m</option>
     <option>30m</option><option>20m</option><option>17m</option><option>15m</option>
     <option>12m</option><option>10m</option><option>6m</option><option>2m</option><option>70cm</option>
+    <option value="OTHER">Other (no frequency)</option>
   </select>
   <label>Mode</label>
   <select id="colFilterMode"><option value="">All Modes</option>
@@ -3195,11 +3240,46 @@
 
   // --- Status UI ---
 
+  // The PSK Reporter live feed (server message psk_activity) is shown in the badge with the other sources
+  const PSK_NAME = 'PSK Reporter';
+  let pskData = null, pskDataAt = 0;
+  let badgeBase = null;       // what the spot sources say: { status, text, reasons }
+
+  // Draws the badge: the spot sources' state, with the live feed added as one more source.
+  // The feed runs with or without Connect, so it is named in the text only while spot sources are in
+  // use; its state is always the last lines of the tooltip.
+  function paintStatusBadge() {
+    if (!badgeBase) return;
+    const badge = document.getElementById('statusBadge');
+    const now = Date.now(), h = pskHealthNow(now);
+    const known = !!pskData && now - pskDataAt <= PSK_STALE_MS;      // no fresh word from the server = say nothing about the feed
+    let { status, text, reasons } = badgeBase;
+    if (known && h.status === 'OK' && status === 'connected') text = text === 'Connected' ? `Connected: ${PSK_NAME}` : `${text}, ${PSK_NAME}`;
+    if (known && h.status === 'DOWN') {
+      const why = `${PSK_NAME}: ${h.error || 'The live feed could not be reached.'}`;
+      if (status === 'connected') { status = 'partial'; text = `Connected — not working: ${PSK_NAME}`; reasons = why; }
+      else if (status === 'partial' || (status === 'error' && reasons)) { text = `${text}, ${PSK_NAME}`; reasons = `${reasons}\n${why}`; }
+    }
+    badge.className = status;
+    badge.textContent = text;
+    // Full text on hover when the badge is cut short, with the reasons when sources are failing
+    const lines = [reasons && (status === 'partial' || status === 'error') ? `${text}\n\n${reasons}` : text];
+    if (known) {
+      const squares = Array.isArray(pskData.squares) ? pskData.squares.map(String) : [];
+      const where = squares.length ? ` (grid squares ${squares.join(', ')})` : '';
+      lines.push('', h.status === 'OK' ? `${PSK_NAME} live feed: working. The band strip also counts stations being heard right now by receivers around your Home Grid${where}.`
+        : h.status === 'CONNECTING' ? `${PSK_NAME} live feed: connecting…`
+        : h.status === 'DOWN' ? `${PSK_NAME} live feed: NOT WORKING. The band strip still uses the solar forecast and your spot sources.`
+        : `${PSK_NAME} live feed: off. Type your Home Grid Square in Configure and the band strip will also count stations being heard right now by receivers around you.`);
+      if (pskData.credit) lines.push(String(pskData.credit));
+    }
+    badge.title = lines.join('\n');
+  }
+
   function updateStatus(status, data) {
     const badge         = document.getElementById('statusBadge');
     const btnConnect    = document.getElementById('btnConnect');
     const btnDisconnect = document.getElementById('btnDisconnect');
-    badge.className = status;
     // Source lists hold names; an entry sent as an object ({ name, ... }) still shows its name, never "[object Object]"
     const sourceNames = list => (Array.isArray(list) ? list : [])
       .map(x => typeof x === 'string' ? x : x && typeof x === 'object' ? String(x.name || x.source || '') : String(x ?? ''))
@@ -3231,9 +3311,8 @@
         badge.textContent = 'Disconnected';
         btnConnect.disabled = false; btnDisconnect.disabled = true;
     }
-    // Full text on hover when the badge is cut short, with the reasons when sources are failing
-    badge.title = reasons && (status === 'partial' || status === 'error')
-      ? `${badge.textContent}\n\n${reasons}` : badge.textContent;
+    badgeBase = { status, text: badge.textContent, reasons };
+    paintStatusBadge();
   }
 
   // --- WebSocket ---
@@ -3273,7 +3352,9 @@
       // The server is gone, so nothing on screen is live any more: say so until it answers again
       // (its first message after reconnecting is the real status).
       updateStatus('error', null);
-      document.getElementById('statusBadge').textContent = document.getElementById('statusBadge').title = 'Server not reachable — retrying…';
+      badgeBase.text = 'Server not reachable — retrying…';
+      pskData = null;             // what the live feed last said is no longer news either
+      paintStatusBadge();
       wsReconnectTimer = setTimeout(openWebSocket, WS_RECONNECT_DELAY);
     };
     ws.onerror = () => { /* a close event always follows an error; onclose above handles it */ };
@@ -3399,6 +3480,24 @@
     '70cm': [420000, 450000],
   };
   const BAND_ORDER = Object.keys(BAND_EDGES_KHZ);
+  // The Band lists also offer three groups (owner's rule): HF = 160m to 6m, VHF = 2m and higher —
+  // anything else that has a frequency — and OTHER = nothing with a frequency (internet, DMR, D-Link nets…).
+  const BAND_GROUP_HF = 'HF', BAND_GROUP_VHF = 'VHF', BAND_GROUP_OTHER = 'OTHER';
+  const BAND_HF_TOP_KHZ = BAND_EDGES_KHZ['6m'][1];
+  // Which group a row is in, from its band name and, when the name is not a band the app knows, its frequency in kHz
+  function bandGroup(band, khz) {
+    const i = BAND_ORDER.indexOf(String(band || '').replace(/\s+/g, '').toLowerCase());
+    if (i >= 0) return i <= BAND_ORDER.indexOf('6m') ? BAND_GROUP_HF : BAND_GROUP_VHF;
+    const f = Number(khz);
+    if (Number.isFinite(f) && f > 0) return f <= BAND_HF_TOP_KHZ ? BAND_GROUP_HF : BAND_GROUP_VHF;
+    return BAND_GROUP_OTHER;
+  }
+  // Does a row pass a Band list's choice ('' = all bands, a group, or one band)?
+  function bandMatches(choice, band, khz) {
+    if (!choice) return true;
+    if (choice === BAND_GROUP_HF || choice === BAND_GROUP_VHF || choice === BAND_GROUP_OTHER) return bandGroup(band, khz) === choice;
+    return String(band || '').replace(/\s+/g, '').toLowerCase() === choice.toLowerCase();
+  }
   function bandRank(band) {
     const i = BAND_ORDER.indexOf(String(band || '').trim().toLowerCase());
     return i < 0 ? BAND_ORDER.length : i;
@@ -3543,7 +3642,7 @@
     const src    = document.getElementById('filterSource').value;
     const text   = document.getElementById('filterText').value.trim().toLowerCase();
     const usOnly = document.getElementById('filterUSSpotters').checked;
-    if (band && s.band !== band) return false;
+    if (!bandMatches(band, s.band, s.freq !== undefined ? s.freq : s.frequency)) return false;
     if (mode && s.mode !== mode) return false;
     if (src  && !(s.sources || []).includes(src)) return false;
     if (usOnly && !/^[NWAK]/i.test(s.spotter)) return false;
@@ -3574,6 +3673,18 @@
   // --- Propagation bar ---
 
   const PROP_TOOLTIPS = {
+    muf: {
+      title: 'MUF — Maximum Usable Frequency',
+      unit: 'MHz',
+      body: 'The highest frequency the ionosphere over you should send back to Earth right now, on a long hop of about 3,000 km. Frequencies above it pass out into space.\n\nIt rises through the morning, is highest around midday and falls after dark. More sunspots lift it.\n\nAn estimate from the sunspot number and the sun\'s height over your Home Grid, not a measurement.',
+      note: 'Click for a chart of MUF and LUF over the next 24 hours.',
+    },
+    luf: {
+      title: 'LUF — Lowest Usable Frequency',
+      unit: 'MHz',
+      body: 'The lowest frequency that should get through right now. Below it, the sunlit lower ionosphere absorbs the signal on the way.\n\nIt is highest around midday and drops to almost nothing at night, which is why the low bands come alive after dark. A solar flare pushes it up sharply.\n\nAn estimate from the solar flux and the sun\'s height over your Home Grid, not a measurement.',
+      note: 'Click for a chart of MUF and LUF over the next 24 hours.',
+    },
     ssn: {
       title: 'SSN — Sunspot Number',
       body: 'Sunspot Number is a rough measure of solar activity.\n\nHigher SSN usually means better support for the higher HF bands such as 15m, 12m, and 10m.\n\nTypical interpretation:\n  0–25: very low solar activity\n  25–75: low to moderate\n  75–150: good\n  150+: strong solar activity',
@@ -3665,6 +3776,7 @@
 
   function renderPropBar() {
     renderPropAge();
+    renderMufLuf();
     if (!propData) return;
     const fields = [
       { id: 'propSSN',  metric: 'ssn',  label: 'SSN',   val: propData.ssn },
@@ -3690,8 +3802,8 @@
     const key = metric.dataset.metric;
     const def = PROP_TOOLTIPS[key];
     if (!def) return;
-    const valRaw = propData && metric.querySelector('.pm-val') ? metric.querySelector('.pm-val').textContent : '--';
-    const curVal = (valRaw && valRaw !== '--') ? valRaw : 'unavailable';
+    const valRaw = (propData || def.unit) && metric.querySelector('.pm-val') ? metric.querySelector('.pm-val').textContent : '--';
+    const curVal = (valRaw && valRaw !== '--') ? valRaw + (def.unit ? ` ${def.unit}` : '') : def.unit ? 'not known — set your Home Grid in Configure' : 'unavailable';
     propTip.innerHTML =
       `<div class="pt-title">${def.title}</div>` +
       def.body.replace(/\n/g, '<br>') +
@@ -3708,6 +3820,156 @@
   document.getElementById('clockBarSolar').addEventListener('mouseleave', () => {
     propTip.style.display = 'none';
   });
+
+  // --- MUF and LUF (estimates) ---
+  // Two more numbers in the solar bar, and a card that plots both over the next 24 hours.
+  // MUF = the highest frequency the ionosphere over the Home Grid sends back on a long single hop;
+  // LUF = the lowest one that is not absorbed on the way. Both are a rule of thumb built from the
+  // same parts as the Shortwave stars (sunspot number, solar flux, flare level, the sun's height) —
+  // not a measurement and not a propagation program. Keep the wording honest ("estimate").
+  const MUF_STEP_MIN    = 15;          // one plotted point every 15 minutes
+  const MUF_HOURS       = 24;
+  const MUF_REDRAW_MS   = 30 * 1000;   // the bar's two numbers (and an open card) are worked out afresh this often
+  const LUF_ABSORB_DB   = 20;          // daytime absorption on one hop at which a signal counts as lost
+  const LUF_FLOOR_MHZ   = 2;           // with no absorption (night), noise sets the floor
+  const MUF_COLOR = '#338ced', LUF_COLOR = '#e76624';    // checked for colour-blind separation on the card's background
+  const MUF_HAM_BANDS = [['160m', 1.8], ['80m', 3.5], ['60m', 5.3], ['40m', 7], ['30m', 10.1], ['20m', 14], ['17m', 18.1], ['15m', 21], ['12m', 24.9], ['10m', 28], ['6m', 50]];
+  const MUF_AXIS_BANDS = ['80m', '40m', '20m', '15m', '10m'];   // marked on the chart's right edge
+
+  // { muf, luf } in MHz over the place `home` ({ lat, lon }) at moment ms
+  function mufLufAt(home, ms, solar) {
+    const sun = sunSine(home.lat, home.lon, ms);
+    const foDay = SWL_FO_DAY_MIN + SWL_FO_PER_SSN * solar.ssn, foNight = Math.max(SWL_FO_NIGHT_MIN, foDay * SWL_FO_NIGHT_PART);
+    const muf = (foNight + (foDay - foNight) * swlClamp((sun + 0.1) / 0.3, 0, 1)) * SWL_M_MAX;
+    const absorb = SWL_ABSORB * (1 + solar.sfi / 200) * (solar.flare === 'X' ? 4 : solar.flare === 'M' ? 2 : 1) * swlClamp(sun / 0.5, 0, 1);
+    return { muf, luf: Math.max(LUF_FLOOR_MHZ, Math.sqrt(absorb / LUF_ABSORB_DB) - 0.5) };
+  }
+  function mufHome() { return gridToLatLon(loadHomeStation().grid); }
+  // The ham bands between the two, in words
+  function mufBandsText(v) {
+    if (v.luf >= v.muf) return 'no band looks usable';
+    const names = MUF_HAM_BANDS.filter(([, mhz]) => mhz >= v.luf && mhz <= v.muf).map(([name]) => name);
+    return names.length ? names.join(', ') : 'no ham band in between';
+  }
+
+  function renderMufLuf() {
+    const home = mufHome();
+    const now = home ? mufLufAt(home, Date.now(), swlSolar()) : null;
+    document.querySelector('#propMUF .pm-val').textContent = now ? String(Math.round(now.muf)) : '--';
+    document.querySelector('#propLUF .pm-val').textContent = now ? String(Math.round(now.luf)) : '--';
+    if (mufCardOpen()) drawMufCard();
+  }
+
+  function mufCardOpen() { return document.getElementById('mufCard').style.display === 'block'; }
+  function closeMufCard() { document.getElementById('mufCard').style.display = 'none'; }
+  function showMufCard() { document.getElementById('mufCard').style.display = 'block'; drawMufCard(); }
+
+  let mufPoints = [];        // what the open card plots: [{ ms, muf, luf }]
+  function mufReadout(p, isNow) {
+    const t = new Date(p.ms);
+    const utc = String(t.getUTCHours()).padStart(2, '0') + ':' + String(t.getUTCMinutes()).padStart(2, '0') + ' UTC';
+    const local = t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return `<strong>${isNow ? 'Now' : esc(utc)}</strong> (${isNow ? esc(utc) + ', ' : ''}${esc(local)} your time): ` +
+      `<span class="muf-key" style="background:${MUF_COLOR}"></span>MUF <strong>${Math.round(p.muf)} MHz</strong> · ` +
+      `<span class="muf-key" style="background:${LUF_COLOR}"></span>LUF <strong>${Math.round(p.luf)} MHz</strong> · ` +
+      `in between: ${esc(mufBandsText(p))}`;
+  }
+
+  function drawMufCard() {
+    const card = document.getElementById('mufCard');
+    const close = '<button class="muf-close" data-muf="close" title="Close" aria-label="Close">✕</button>';
+    const home = mufHome();
+    if (!home) {
+      card.innerHTML = `${close}<div class="muf-title">MUF and LUF</div>` +
+        '<p>These two estimates depend on where the sun is in your sky, so Spot On needs to know where you are. ' +
+        'Press <strong>Configure</strong> and type your <strong>Home Grid</strong> (for example FN31); the numbers and this chart then appear by themselves.</p>';
+      return;
+    }
+    const solar = swlSolar(), start = Date.now();
+    const n = MUF_HOURS * 60 / MUF_STEP_MIN + 1;
+    mufPoints = Array.from({ length: n }, (_, i) => { const ms = start + i * MUF_STEP_MIN * 60000; return { ms, ...mufLufAt(home, ms, solar) }; });
+    // Geometry
+    const W = 720, H = 312, L = 40, R = 46, T = 26, B = 44;
+    const top = Math.max(30, Math.ceil(Math.max(...mufPoints.map(p => p.muf)) / 10) * 10);
+    const x = i => L + i / (n - 1) * (W - L - R), y = v => T + (1 - Math.min(v, top) / top) * (H - T - B);
+    const line = key => mufPoints.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join('');
+    const between = mufPoints.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(Math.max(p.muf, p.luf)).toFixed(1)}`).join('') +
+      mufPoints.map((p, i) => [i, p]).reverse().map(([i, p]) => `L${x(i).toFixed(1)},${y(p.luf).toFixed(1)}`).join('') + 'Z';
+    let grid = '';
+    for (let v = 0; v <= top; v += 10) {
+      grid += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="muf-grid"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" class="muf-axis">${v}</text>`;
+    }
+    for (const [name, mhz] of MUF_HAM_BANDS) {
+      if (!MUF_AXIS_BANDS.includes(name) || mhz > top) continue;
+      grid += `<line x1="${W - R}" x2="${W - R + 5}" y1="${y(mhz)}" y2="${y(mhz)}" class="muf-tick"/><text x="${W - R + 8}" y="${y(mhz) + 4}" class="muf-axis">${name}</text>`;
+    }
+    // A mark every three hours, on the UTC hour, with the PC's local time underneath
+    const first = new Date(start); first.setUTCMinutes(0, 0, 0);
+    for (let ms = first.getTime(); ms <= start + MUF_HOURS * 3600000; ms += 3600000) {
+      const t = new Date(ms);
+      if (ms < start || t.getUTCHours() % 3) continue;
+      const px = L + (ms - start) / (MUF_HOURS * 3600000) * (W - L - R);
+      grid += `<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${H - B}" y2="${H - B + 4}" class="muf-tick"/>` +
+        `<text x="${px.toFixed(1)}" y="${H - B + 16}" text-anchor="middle" class="muf-axis">${String(t.getUTCHours()).padStart(2, '0')}Z</text>` +
+        `<text x="${px.toFixed(1)}" y="${H - B + 30}" text-anchor="middle" class="muf-axis muf-local">${esc(t.toLocaleTimeString([], { hour: 'numeric' }))}</text>`;
+    }
+    const label = (key, text, dy) => `<text x="${L + 8}" y="${(y(mufPoints[0][key]) + dy).toFixed(1)}" class="muf-name">${text}</text>`;
+    const rows = mufPoints.filter((_, i) => i % (60 / MUF_STEP_MIN) === 0).map(p => { const t = new Date(p.ms);
+      return `<tr><td>${String(t.getUTCHours()).padStart(2, '0')}:${String(t.getUTCMinutes()).padStart(2, '0')}</td><td>${esc(t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</td><td>${Math.round(p.muf)}</td><td>${Math.round(p.luf)}</td><td>${esc(mufBandsText(p))}</td></tr>`; }).join('');
+    const wasTable = !!(card.querySelector('details') && card.querySelector('details').open);
+    card.innerHTML = `${close}
+      <div class="muf-title">MUF and LUF — the next 24 hours</div>
+      <p>Estimates for a long hop (about 3,000 km) from your Home Grid <strong>${esc(loadHomeStation().grid)}</strong>. Signals between the two lines should get through:
+        above the MUF they pass out into space, below the LUF they are absorbed on the way.</p>
+      <div class="muf-legend">
+        <span><span class="muf-key" style="background:${MUF_COLOR}"></span>MUF — highest usable frequency</span>
+        <span><span class="muf-key" style="background:${LUF_COLOR}"></span>LUF — lowest usable frequency</span>
+        <span><span class="muf-key muf-key-area"></span>usable in between</span>
+      </div>
+      <svg id="mufChart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Line chart of the estimated MUF and LUF in MHz over the next 24 hours">
+        ${grid}
+        <text x="${L - 6}" y="${T - 12}" text-anchor="end" class="muf-axis">MHz</text>
+        <path d="${between}" class="muf-area"/>
+        <path d="${line('muf')}" fill="none" stroke="${MUF_COLOR}" stroke-width="2" stroke-linejoin="round"/>
+        <path d="${line('luf')}" fill="none" stroke="${LUF_COLOR}" stroke-width="2" stroke-linejoin="round"/>
+        ${label('muf', 'MUF', -8)}${label('luf', 'LUF', -8)}
+        <g id="mufHover" style="display:none"><line id="mufHoverLine" y1="${T}" y2="${H - B}" class="muf-cross"/>
+          <circle id="mufHoverMuf" r="4.5" fill="${MUF_COLOR}" class="muf-dot"/><circle id="mufHoverLuf" r="4.5" fill="${LUF_COLOR}" class="muf-dot"/></g>
+        <rect id="mufHit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/>
+      </svg>
+      <div class="muf-readout" id="mufReadout">${mufReadout(mufPoints[0], true)}</div>
+      <details${wasTable ? ' open' : ''}><summary>Show the numbers as a table</summary>
+        <table class="muf-table"><thead><tr><th>UTC</th><th>Your time</th><th>MUF MHz</th><th>LUF MHz</th><th>Ham bands in between</th></tr></thead><tbody>${rows}</tbody></table></details>
+      <p class="muf-note">A rule of thumb, not a measurement: worked out from the sunspot number (${esc(solar.ssn)}), the solar flux (${esc(solar.sfi)})${solar.flare ? `, the ${esc(solar.flare)}-class flare in progress` : ''}
+        and the height of the sun over your Home Grid.${solar.known ? '' : ' The solar numbers have not arrived yet, so average conditions are assumed.'}
+        A shorter path has a lower MUF, and a real path depends on the sky at its far end too. Move the mouse over the chart to read any moment.</p>`;
+    // Hover: the nearest plotted moment, read out under the chart
+    const hit = card.querySelector('#mufHit'), hover = card.querySelector('#mufHover');
+    hit.addEventListener('mousemove', e => {
+      const box = hit.getBoundingClientRect();
+      const i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - box.left) / box.width * (n - 1))));
+      const p = mufPoints[i];
+      hover.style.display = '';
+      card.querySelector('#mufHoverLine').setAttribute('x1', x(i)); card.querySelector('#mufHoverLine').setAttribute('x2', x(i));
+      card.querySelector('#mufHoverMuf').setAttribute('cx', x(i)); card.querySelector('#mufHoverMuf').setAttribute('cy', y(p.muf));
+      card.querySelector('#mufHoverLuf').setAttribute('cx', x(i)); card.querySelector('#mufHoverLuf').setAttribute('cy', y(p.luf));
+      card.querySelector('#mufReadout').innerHTML = mufReadout(p, i === 0);
+      mufHovering = true;
+    });
+    hit.addEventListener('mouseleave', () => { hover.style.display = 'none'; card.querySelector('#mufReadout').innerHTML = mufReadout(mufPoints[0], true); mufHovering = false; });
+  }
+  let mufHovering = false;      // the half-minute redraw waits while the mouse is reading the chart
+
+  // Either number opens the same card (both are always plotted); a second click closes it
+  for (const id of ['propMUF', 'propLUF']) {
+    document.getElementById(id).addEventListener('click', () => { if (mufCardOpen()) closeMufCard(); else showMufCard(); });
+  }
+  document.getElementById('mufCard').addEventListener('click', e => { if (e.target.closest('[data-muf="close"]')) closeMufCard(); });
+  document.addEventListener('click', e => {
+    if (mufCardOpen() && !e.target.closest('#mufCard') && !e.target.closest('#propMUF') && !e.target.closest('#propLUF')) closeMufCard();
+  });
+  setTimeout(renderMufLuf, 0);       // after the page script has finished: it uses rules defined further down
+  setInterval(() => { if (!mufHovering) renderMufLuf(); }, MUF_REDRAW_MS);
 
   function renderTable() {
     const visible = getSortedVisible(spots.filter(matchesFilters));
@@ -3747,7 +4009,7 @@
     const park = document.getElementById('potaFilterPark').value.trim().toLowerCase();
     const loc  = document.getElementById('potaFilterLocation').value.trim().toLowerCase();
     const text = document.getElementById('potaFilterText').value.trim().toLowerCase();
-    if (band && s.band !== band) return false;
+    if (!bandMatches(band, s.band, s.freq !== undefined ? s.freq : s.frequency)) return false;
     if (mode && s.mode !== mode) return false;
     if (act  && !s.activator.toLowerCase().includes(act)) return false;
     if (park && !`${s.reference} ${s.parkName}`.toLowerCase().includes(park)) return false;
@@ -3975,12 +4237,11 @@
   // --- PSK Reporter live feed (server message psk_activity, every 15 s) ---
   // { at, health: { status, error, since }, squares, windowMinutes, bands: { '20m': { count, calls } }, credit }
   const PSK_STALE_MS = 60 * 1000;   // a summary older than this is not counted (the link to the server dropped)
-  let pskData = null, pskDataAt = 0;
   function notePskActivity(data) {
     if (!data || typeof data !== 'object') return;
     pskData = data;
     pskDataAt = Date.now();
-    renderBandStrip();
+    renderBandStrip();      // also repaints the status badge
   }
   function pskLiveBands(now) {
     const fresh = pskData && now - pskDataAt <= PSK_STALE_MS && pskData.bands && typeof pskData.bands === 'object';
@@ -3989,18 +4250,6 @@
   function pskHealthNow(now) {
     const h = (pskData && now - pskDataAt <= PSK_STALE_MS && pskData.health) || {};
     return { status: String(h.status || 'IDLE'), error: String(h.error || ''), since: Number(h.since) || 0 };
-  }
-  function pskMarkHtml(now) {
-    const h = pskHealthNow(now);
-    const squares = pskData && Array.isArray(pskData.squares) ? pskData.squares.map(String) : [];
-    const credit = String((pskData && pskData.credit) || '');
-    const where = squares.length ? ` (grid squares ${squares.join(', ')})` : '';
-    const [cls, text] =
-        h.status === 'OK'         ? ['psk-ok',   `LIVE: the strip also counts stations being heard right now by receivers around your Home Grid${where}, from PSK Reporter. It updates every few seconds.`]
-      : h.status === 'CONNECTING' ? ['psk-wait', 'Connecting to the PSK Reporter live feed…']
-      : h.status === 'DOWN'       ? ['psk-down', `The PSK Reporter live feed is NOT WORKING right now. ${h.error || 'It could not be reached.'} The strip still uses the solar forecast and your spot sources.`]
-      :                             ['psk-idle', 'The PSK Reporter live feed is OFF. Type your Home Grid Square in Configure and the strip will also count stations being heard right now by receivers around you.'];
-    return `<span class="band-strip-sep">|</span><span class="band-psk ${cls}" title="${esc(text + (credit ? '\n' + credit : ''))}">PSK</span>`;
   }
 
   let bandFeedsSince = 0;   // when the spot feeds were first seen connected (0 = not connected)
@@ -4045,10 +4294,12 @@
       (scope === 'near'
         ? `Counting stations heard NEAR YOU (${nearWords}). Click to count the whole world instead.`
         : 'Counting stations heard in the WHOLE WORLD. Click to count only what is heard near you.') +
-      ' Green = open, amber = a little activity, red = dead.';
+      ' Green = open, amber = a little activity, red = dead.' +
+      (pskLive && pskData.credit ? `\n${pskData.credit}` : '');
     document.getElementById('bandStrip').innerHTML =
       `<span class="band-strip-label" id="bandScopeBtn" title="${esc(labelTip)}">Bands · ${scope === 'near' ? 'near me' : 'world'}</span>` +
-      marks.join('<span class="band-strip-sep">|</span>') + pskMarkHtml(now);
+      marks.join('<span class="band-strip-sep">|</span>');
+    paintStatusBadge();     // the live feed's state is shown there, and goes stale on the same clock
   }
 
   // Wide window: in the clock bar next to the solar numbers. Narrower: on its own row under it.
@@ -4341,7 +4592,7 @@
     const heard   = document.getElementById('rbnFilterHeard').value.trim().toLowerCase();
     const skim    = document.getElementById('rbnFilterSkimmer').value.trim().toLowerCase();
     const text    = document.getElementById('rbnFilterText').value.trim().toLowerCase();
-    if (band  && s.band !== band) return false;
+    if (!bandMatches(band, s.band, s.freq !== undefined ? s.freq : s.frequency)) return false;
     if (mode  && s.mode !== mode) return false;
     if (heard && !s.heardCall.toLowerCase().includes(heard)) return false;
     if (skim  && !s.skimmerCall.toLowerCase().includes(skim)) return false;
@@ -5124,7 +5375,7 @@
     const mode    = document.getElementById('colFilterMode').value;
     const station = document.getElementById('colFilterStation').value.trim().toLowerCase();
     const text    = document.getElementById('colFilterText').value.trim().toLowerCase();
-    if (band    && s.band !== band) return false;
+    if (!bandMatches(band, s.band, s.freq)) return false;
     if (mode    && s.awardMode !== mode) return false;
     if (station && !s.call.toLowerCase().includes(station)) return false;
     if (text) {
@@ -5567,7 +5818,10 @@
     // 'all' passes everything through
 
     if (fState && !(ev.state || '').toUpperCase().includes(fState)) return false;
-    if (fBand && !(ev.bands || []).includes(fBand)) return false;
+    if (fBand) {
+      const bands = ev.bands || [];
+      if (fBand === BAND_GROUP_OTHER ? (bands.length || (ev.frequencies || []).length) : !bands.some(b => bandMatches(fBand, b))) return false;
+    }
     if (fText) {
       const hay = [ev.callSign, ev.title, ev.locationText, ev.city, ev.state, ev.entity,
                    ev.description, ev.website, ev.qslInfo, ev.certificateInfo,
@@ -5985,7 +6239,7 @@
     if (fStatus === 'UPCOMING' && shown !== 'UPCOMING' && shown !== 'SCHEDULED')     return false;
     if (fStatus === 'FAVORITE' && !net.favorite)   return false;
     if (fStatus === 'STALE'    && !netIsStale(net)) return false;
-    if (fBand   && net.band  !== fBand)   return false;
+    if (!bandMatches(fBand, net.band, net.frequencyKhz)) return false;
     if (fMode   && net.mode  !== fMode)   return false;
     if (fFav    && !net.favorite)         return false;
     if (fText) {
@@ -6025,8 +6279,8 @@
     const fText   = document.getElementById('netsFilterText').value.trim().toLowerCase();
     if (fStatus && fStatus !== 'FAVORITE') return false;   // a status choice is about the fetched lists
     if (fBand) {
-      const band = String(f.band || '').replace(/\s+/g, '').toLowerCase() || bandOfKhz(netFreqKhz(f.frequency));
-      if (band !== fBand.toLowerCase()) return false;
+      const khz = netFreqKhz(f.frequency);
+      if (!bandMatches(fBand, String(f.band || '').trim() || bandOfKhz(khz), khz)) return false;
     }
     if (fMode && String(f.mode || '').trim().toUpperCase() !== fMode.toUpperCase()) return false;
     if (fText) {
@@ -7220,12 +7474,19 @@
   // The Station list offers the stations the other filters leave, so a choice never empties the table.
   // It is rebuilt only when its contents change, and never while it is the control in use (that would
   // close it under the pointer). Returns the station chosen ('' = all).
-  let swlStationSig = null;
+  let swlStationSig = null, swlOtherFilterChanged = false;
   function swlStationChoice(pool) {
-    const sel = document.getElementById('swlFilterStation'), chosen = sel.value;
+    const sel = document.getElementById('swlFilterStation');
+    let chosen = sel.value;
     const count = new Map();
     for (const r of pool) count.set(r.station, (count.get(r.station) || 0) + 1);
-    if (chosen && !count.has(chosen)) count.set(chosen, 0);      // keep the choice visible when its broadcasts have ended
+    if (chosen && !count.has(chosen)) {
+      // Another filter was just changed and no longer leaves this station: back to all stations.
+      // When its broadcasts simply ended (the minute redraw) the choice stays, shown with 0.
+      if (swlOtherFilterChanged) chosen = sel.value = '';
+      else count.set(chosen, 0);
+    }
+    swlOtherFilterChanged = false;
     const names = [...count.keys()].sort((a, b) => a.localeCompare(b));
     const sig = names.map(n => `${n}\t${count.get(n)}`).join('\n');
     if (sig !== swlStationSig && document.activeElement !== sel) {
@@ -7334,14 +7595,15 @@
     () => updateTabSortIndicators('swlTable', 'data-wcol', swlSortState), renderSwlTab, 'data-wcol');
   document.querySelectorAll('#swlTable th[data-wcol]').forEach(th =>
     th.addEventListener('click', () => handleSwlHeader(th.dataset.wcol)));
-  ['swlFilterWhen', 'swlFilterBand', 'swlFilterTarget', 'swlFilterStation', 'swlKind', 'swlFilterStars', 'swlHideUnrated'].forEach(id => document.getElementById(id).addEventListener('change', () => { if (id !== 'swlFilterStation') saveSwlFilters(); renderSwlTab(); }));
+  ['swlFilterWhen', 'swlFilterBand', 'swlFilterTarget', 'swlFilterStation', 'swlKind', 'swlFilterStars', 'swlHideUnrated'].forEach(id => document.getElementById(id).addEventListener('change', () => { if (id !== 'swlFilterStation') { saveSwlFilters(); swlOtherFilterChanged = true; } renderSwlTab(); }));
   applySwlFilters();
   document.getElementById('swlFilterLang').addEventListener('change', () => {
     const v = document.getElementById('swlFilterLang').value;
     if (v) localStorage.setItem(KEY_SWL_LANG, v); else localStorage.removeItem(KEY_SWL_LANG);
+    swlOtherFilterChanged = true;
     renderSwlTab();
   });
-  document.getElementById('swlFilterText').addEventListener('input', renderSwlTab);
+  document.getElementById('swlFilterText').addEventListener('input', () => { swlOtherFilterChanged = true; renderSwlTab(); });
   document.getElementById('swlBtnClear').addEventListener('click', () => {
     ['swlFilterBand', 'swlFilterLang', 'swlFilterTarget', 'swlFilterStation', 'swlFilterText'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('swlFilterWhen').value = 'now';
@@ -7621,7 +7883,7 @@
     const fText  = document.getElementById('skccFilterText').value.trim().toLowerCase();
     const all = skccAirRows(now);
     const shown = skccSorted(all.filter(r => {
-      if (fBand && r.band !== fBand) return false;
+      if (!bandMatches(fBand, r.band, r.freq)) return false;
       if (r.levelRank < fLevel) return false;
       return !fText || [r.call, r.nr, r.level, r.name, r.spc, r.band, r.freq, r.by, r.source].join(' ').toLowerCase().includes(fText);
     }), skccSortStates.Air);
@@ -8719,6 +8981,7 @@
     if (shown('fdClearConfirm'))   { hideFdClearConfirm(); return; }
     if (shown('skimmerDbOverlay')) { document.getElementById('skimmerDbOverlay').classList.add('hidden'); return; }
     if (shown('updateCard'))       { closeUpdateCard();       return; }
+    if (shown('mufCard'))          { closeMufCard();          return; }
     if (shown('helpMenu'))         { closeHelpMenu();         return; }
     if (shown('schoolCard'))       { hideEl('schoolCard');    return; }
     if (shown('seEventPopup'))     { hideEl('seEventPopup');  return; }
