@@ -11,7 +11,7 @@ const [appDir, stageDir] = process.argv.slice(2);
 if (!appDir || !stageDir) { console.error('usage: node make-defaults.js <spot-on folder> <stage folder>'); process.exit(2); }
 
 // Settings that carry over to a new install. Everything not listed here is personal.
-const SHARED_SETTINGS = ['dxspots_sources', 'dxspots_sources_ver', 'dxspots_taborder', 'dxspots_clockformat', 'dxspots_dupe_filters'];
+const SHARED_SETTINGS = ['dxspots_sources', 'dxspots_sources_ver', 'dxspots_taborder', 'dxspots_clockformat', 'dxspots_dupe_filters', 'dxspots_swl_lang', 'dxspots_swl_filters'];
 const SHARED_DUPE_FIELDS = ['windowType', 'customValue', 'customUnit'];
 
 function readJson(file) {

@@ -369,10 +369,25 @@
   #swlTable td.swl-on   { color: #44ee44; font-weight: 600; }
   #swlTable td.swl-soon { color: #ffb74d; }
   #swlTable td.swl-later { color: #bfc7d5; }
-  #swlFilterText { width: 170px; }
+  #swlFilterText { width: 140px; }
   /* A narrow window drops the two least needed columns so the station name stays readable */
   @media (max-width: 999px) { #swlTable .swl-wide { display: none; } }
-  #swlFilters select { max-width: 200px; }
+  /* Fixed widths: the lists hold long names, and the bar must not change width as they are refilled */
+  #swlFilters #swlFilterWhen { width: 190px; }
+  #swlFilters #swlFilterBand { width: 100px; }
+  #swlFilters #swlFilterLang { width: 150px; }
+  #swlFilters #swlFilterTarget { width: 140px; }
+  #swlFilters #swlFilterStation { width: 190px; }
+  #swlFilters #swlFilterStars { width: 170px; }
+  #swlFilters #swlKind { width: 230px; }
+  /* A label never parts from its list when the row wraps */
+  .swl-field { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  /* Two rows: what to list on top, the two groups (stars, kind of station) underneath */
+  #swlFilters { flex-direction: column; align-items: stretch; gap: 5px; }
+  .swl-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  /* Controls that belong together sit in one outlined box with its name in front */
+  .filter-group { display: inline-flex; align-items: center; gap: 8px; border: 1px solid #3a4253; border-radius: 4px; padding: 3px 9px; background: #191c22; }
+  .filter-group-title { color: #bfc7d5; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
   /* Chance of hearing: five stars, the gold layer cut to the score's width (half stars) */
   .swl-stars { position: relative; display: inline-block; color: #4a5468; font-size: 15px; line-height: 1; letter-spacing: 1px; white-space: nowrap; cursor: help; }
   .swl-stars-on { position: absolute; left: 0; top: 0; overflow: hidden; color: #ffd24a; }
@@ -1060,42 +1075,62 @@
 
 <!-- Shortwave filters -->
 <div id="swlFilters" class="filter-bar" style="display:none">
-  <label>Show</label>
-  <select id="swlFilterWhen" title="Times come from the published schedule; what you can actually hear depends on conditions">
-    <option value="now">On the air now</option>
-    <option value="soon">On now or starting within the hour</option>
-    <option value="all">The whole day</option>
-  </select>
-  <label>Band</label>
-  <select id="swlFilterBand"><option value="">All Bands</option>
-    <option value="120">120m</option><option value="90">90m</option><option value="75">75m</option><option value="60">60m</option>
-    <option value="49">49m</option><option value="41">41m</option><option value="31">31m</option><option value="25">25m</option>
-    <option value="22">22m</option><option value="19">19m</option><option value="16">16m</option><option value="15">15m</option>
-    <option value="13">13m</option><option value="11">11m</option>
-    <option value="1000">Medium and long wave</option><option value="0">Outside the broadcast bands</option>
-  </select>
-  <label>Language</label>
-  <select id="swlFilterLang"><option value="">All Languages</option></select>
-  <label>Beamed to</label>
-  <select id="swlFilterTarget"><option value="">Anywhere</option></select>
-  <label>Search</label><input type="text" class="short-input" id="swlFilterText" placeholder="station, country, kHz…" maxlength="100">
-  <label title="Hides coast stations, weather fax, aircraft weather and numbers stations: stations that never use a broadcast band"><input type="checkbox" id="swlHideUtility" checked> Hide utility stations</label>
-  <select id="swlUtilityKind" disabled title="Untick &quot;Hide utility stations&quot; to choose one kind of utility station to list on its own. The kinds are a best guess from each station's name and frequencies.">
-    <option value="">All stations</option>
-    <option value="sea">Only ships and coast stations</option>
-    <option value="air">Only aircraft stations</option>
-    <option value="weather">Only weather fax and data</option>
-    <option value="numbers">Only numbers and mystery stations</option>
-    <option value="other">Only pirates, beacons and others</option>
-  </select>
-  <label title="Lists only the stations whose Chance rating is higher than this many stars. At 0 nothing is left out.">Stars more than</label>
-  <select id="swlFilterStars" title="Lists only the stations whose Chance rating is higher than this many stars. At 0 nothing is left out.">
-    <option value="0">0</option><option value="1">½</option><option value="2">1</option><option value="3">1½</option><option value="4">2</option>
-    <option value="5">2½</option><option value="6">3</option><option value="7">3½</option><option value="8">4</option><option value="9">4½</option>
-  </select>
-  <label title="Hides the stations with no stars: the ones rated 0, and the ones Spot On cannot rate because the transmitter's position is not known"><input type="checkbox" id="swlHideUnrated"> Hide unrated</label>
-  <button id="swlBtnClear">Clear</button>
-  <span id="swlCount" class="spot-count"></span>
+  <div class="swl-row">
+    <span class="swl-field"><label for="swlFilterWhen">Show</label>
+    <select id="swlFilterWhen" title="Which part of the day to list. Times come from the published schedule; what you can actually hear depends on conditions.">
+      <option value="now">On the air now</option>
+      <option value="60">Now and the next hour</option>
+      <option value="240">Now and the next 4 hours</option>
+      <option value="480">Now and the next 8 hours</option>
+      <option value="720">Now and the next 12 hours</option>
+      <option value="960">Now and the next 16 hours</option>
+      <option value="1200">Now and the next 20 hours</option>
+      <option value="all">The whole day</option>
+    </select></span>
+    <span class="swl-field"><label for="swlFilterBand">Band</label>
+    <select id="swlFilterBand"><option value="">All Bands</option>
+      <option value="120">120m</option><option value="90">90m</option><option value="75">75m</option><option value="60">60m</option>
+      <option value="49">49m</option><option value="41">41m</option><option value="31">31m</option><option value="25">25m</option>
+      <option value="22">22m</option><option value="19">19m</option><option value="16">16m</option><option value="15">15m</option>
+      <option value="13">13m</option><option value="11">11m</option>
+      <option value="1000">Medium and long wave</option><option value="0">Outside the broadcast bands</option>
+    </select></span>
+    <span class="swl-field"><label for="swlFilterLang">Language</label>
+    <select id="swlFilterLang"><option value="">All Languages</option></select></span>
+    <span class="swl-field"><label for="swlFilterTarget">Beamed to</label>
+    <select id="swlFilterTarget"><option value="">Anywhere</option></select></span>
+    <span class="swl-field"><label for="swlFilterStation">Station</label>
+    <select id="swlFilterStation" title="The stations in the list below. Pick one to see only that station. The number after each name is how many of its broadcasts are listed."><option value="">All stations</option></select></span>
+    <span class="swl-field"><label for="swlFilterText">Search</label><input type="text" class="short-input" id="swlFilterText" placeholder="station, country, kHz…" maxlength="100"></span>
+  </div>
+  <div class="swl-row">
+    <span class="filter-group" title="The stars in the Chance column: Spot On's estimate of how likely you are to hear each station. These two choices need your Home Grid (in Configure).">
+      <span class="filter-group-title">Chance of hearing</span>
+      <select id="swlFilterStars" title="Lists only the stations rated higher than this. &quot;Any number of stars&quot; leaves nothing out.">
+        <option value="0">Any number of stars</option>
+        <option value="1">More than ½ star</option><option value="2">More than 1 star</option><option value="3">More than 1½ stars</option>
+        <option value="4">More than 2 stars</option><option value="5">More than 2½ stars</option><option value="6">More than 3 stars</option>
+        <option value="7">More than 3½ stars</option><option value="8">More than 4 stars</option><option value="9">More than 4½ stars</option>
+      </select>
+      <label title="Hides the stations with no stars: the ones rated 0, and the ones Spot On cannot rate because the transmitter's position is not known"><input type="checkbox" id="swlHideUnrated"> Hide stations with no stars</label>
+    </span>
+    <span class="filter-group" title="Utility stations are not broadcasters: coast stations, aircraft weather, weather fax, numbers stations and the like. The schedule does not mark them, so the kinds are a best guess from each station's name and frequencies.">
+      <span class="filter-group-title">Kind of station</span>
+      <select id="swlKind">
+        <option value="bc">Broadcast stations only</option>
+        <option value="all">Broadcast and utility stations</option>
+        <optgroup label="Utility stations only">
+          <option value="sea">Ships and coast stations</option>
+          <option value="air">Aircraft stations</option>
+          <option value="weather">Weather fax and data</option>
+          <option value="numbers">Numbers and mystery stations</option>
+          <option value="other">Pirates, beacons and others</option>
+        </optgroup>
+      </select>
+    </span>
+    <button id="swlBtnClear" title="Puts every choice on both rows back to how it started">Clear</button>
+    <span id="swlCount" class="spot-count"></span>
+  </div>
 </div>
 
 <!-- POTA filters -->
@@ -6671,6 +6706,33 @@
   const SWL_CODE_RE    = /^[-A-Za-z0-9]{1,6}$/;
   // The last language chosen is remembered; anything saved that is not a language code means "all"
   function loadSwlLang() { const v = localStorage.getItem(KEY_SWL_LANG); return v && SWL_CODE_RE.test(v) ? v : ''; }
+  // The other filter choices are remembered together: { when, band, target, stars, kind, unrated }.
+  // Station and Search are not (a station comes and goes with the schedule).
+  const KEY_SWL_FILTERS = 'dxspots_swl_filters';
+  const SWL_FILTER_LISTS = { when: 'swlFilterWhen', band: 'swlFilterBand', target: 'swlFilterTarget', stars: 'swlFilterStars', kind: 'swlKind' };
+  // Anything saved that is not text (or, for the tick box, true) is left out, so the list keeps its own start value
+  function loadSwlFilters() {
+    const saved = loadJsonObject(KEY_SWL_FILTERS), out = {};
+    for (const name of Object.keys(SWL_FILTER_LISTS)) if (typeof saved[name] === 'string' && saved[name].length <= 60) out[name] = saved[name];
+    out.unrated = saved.unrated === true;
+    return out;
+  }
+  // Puts the saved choices into the lists; a value a list does not offer is skipped
+  function applySwlFilters() {
+    const saved = loadSwlFilters();
+    for (const [name, id] of Object.entries(SWL_FILTER_LISTS)) {
+      const el = document.getElementById(id);
+      if (name in saved && [...el.options].some(o => o.value === saved[name])) el.value = saved[name];
+    }
+    document.getElementById('swlHideUnrated').checked = saved.unrated;
+  }
+  function saveSwlFilters() {
+    const out = { unrated: document.getElementById('swlHideUnrated').checked };
+    for (const [name, id] of Object.entries(SWL_FILTER_LISTS)) out[name] = document.getElementById(id).value;
+    // The Beamed to list is empty until the schedule has loaded: keep the saved choice until then
+    if (!swlList.length) out.target = loadSwlFilters().target || '';
+    localStorage.setItem(KEY_SWL_FILTERS, JSON.stringify(out));
+  }
   // International broadcast bands: [meters, from kHz, to kHz]
   const SWL_BANDS = [[120, 2300, 2495], [90, 3200, 3400], [75, 3900, 4000], [60, 4750, 5060], [49, 5900, 6200], [41, 7200, 7450],
     [31, 9400, 9900], [25, 11600, 12100], [22, 13570, 13870], [19, 15100, 15800], [16, 17480, 17900], [15, 18900, 19020],
@@ -7076,7 +7138,7 @@
       .sort((a, b) => (langs[a] || a).localeCompare(langs[b] || b))
       .map(c => `<option value="${esc(c)}">${esc(langs[c] || c)} (${count.get(c)})</option>`).join('');
     langSel.value = count.has(wanted) ? wanted : '';
-    const tgtSel = document.getElementById('swlFilterTarget'), tgtWanted = tgtSel.value;
+    const tgtSel = document.getElementById('swlFilterTarget'), tgtWanted = tgtSel.value || loadSwlFilters().target || '';
     tgtSel.innerHTML = '<option value="">Anywhere</option>' + `<option value="${SWL_TARGET_NA}">North America (any part)</option>` +
       [...targets.keys()].sort((a, b) => a.localeCompare(b)).map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
     tgtSel.value = tgtWanted === SWL_TARGET_NA || targets.has(tgtWanted) ? tgtWanted : '';
@@ -7105,9 +7167,9 @@
     return true;
   }
   // Where broadcast b stands now: { on, left } while on the air (minutes left), { startsIn } when it
-  // starts later today or within the next hour past midnight, { ended: true } when it was earlier
-  // today, or null when it is not scheduled today at all.
-  function swlState(b, now) {
+  // starts later today or, past midnight, within aheadMin minutes from now, { ended: true } when it
+  // was earlier today, or null when it is not scheduled today at all.
+  function swlState(b, now, aheadMin) {
     const m = now.getUTCHours() * 60 + now.getUTCMinutes();
     const yesterday = new Date(now.getTime() - 86400000), tomorrow = new Date(now.getTime() + 86400000);
     const today = swlRunsOn(b, now);
@@ -7119,7 +7181,7 @@
       if (m < b.end && swlRunsOn(b, yesterday)) return { on: true, left: b.end - m };
     }
     if (today && b.start > m) return { startsIn: b.start - m };
-    if (b.start + SWL_DAY_MIN - m <= SWL_SOON_MIN && swlRunsOn(b, tomorrow)) return { startsIn: b.start + SWL_DAY_MIN - m };
+    if (b.start + SWL_DAY_MIN - m <= aheadMin && swlRunsOn(b, tomorrow)) return { startsIn: b.start + SWL_DAY_MIN - m };
     return today ? { ended: true } : null;
   }
 
@@ -7155,6 +7217,26 @@
     return `Schedule: ${site} — ${state}.${names} Times are UTC. This is the published schedule, not a promise: stations change plans, and conditions decide what you can hear.${more}`;
   }
 
+  // The Station list offers the stations the other filters leave, so a choice never empties the table.
+  // It is rebuilt only when its contents change, and never while it is the control in use (that would
+  // close it under the pointer). Returns the station chosen ('' = all).
+  let swlStationSig = null;
+  function swlStationChoice(pool) {
+    const sel = document.getElementById('swlFilterStation'), chosen = sel.value;
+    const count = new Map();
+    for (const r of pool) count.set(r.station, (count.get(r.station) || 0) + 1);
+    if (chosen && !count.has(chosen)) count.set(chosen, 0);      // keep the choice visible when its broadcasts have ended
+    const names = [...count.keys()].sort((a, b) => a.localeCompare(b));
+    const sig = names.map(n => `${n}\t${count.get(n)}`).join('\n');
+    if (sig !== swlStationSig && document.activeElement !== sel) {
+      sel.innerHTML = `<option value="">All stations (${names.length.toLocaleString()})</option>` +
+        names.map(n => `<option value="${esc(n)}">${esc(n)} (${count.get(n)})</option>`).join('');
+      sel.value = chosen;
+      swlStationSig = sig;
+    }
+    return chosen;
+  }
+
   function renderSwlTab() {
     if (!swlAsked) loadSwl();
     const body = document.getElementById('swlBody'), countEl = document.getElementById('swlCount');
@@ -7168,16 +7250,15 @@
       document.getElementById('swlSource').innerHTML = swlData ? swlSourceHtml(0, false) : '';
       return;
     }
-    const when = document.getElementById('swlFilterWhen').value;
+    const when = document.getElementById('swlFilterWhen').value;      // 'now', 'all', or minutes ahead
+    const ahead = Number(when) || 0;
     const band = document.getElementById('swlFilterBand').value;
     const lang = document.getElementById('swlFilterLang').value;
     const target = document.getElementById('swlFilterTarget').value;
     const text = document.getElementById('swlFilterText').value.trim().toLowerCase();
-    const hideUtility = document.getElementById('swlHideUtility').checked;
-    // One kind of utility station can be listed on its own, but only while utility stations are not hidden
-    const kindEl = document.getElementById('swlUtilityKind');
-    kindEl.disabled = hideUtility;
-    const kind = hideUtility ? '' : kindEl.value;
+    // Kind of station: 'bc' broadcasters only, 'all', or one kind of utility station on its own
+    const kindChoice = document.getElementById('swlKind').value;
+    const hideUtility = kindChoice === 'bc', kind = SWL_UTILITY_KINDS[kindChoice] ? kindChoice : '';
     const now = new Date();
     const homeAt = gridToLatLon(loadHomeStation().grid), home = homeAt ? [homeAt.lat, homeAt.lon] : null;
     // The star filters need ratings; with no Home Grid nothing is rated, so they are switched off rather than hiding everything
@@ -7191,13 +7272,13 @@
       : 'The schedule does not say where this transmitter is, so no estimate can be made.';
     const inView = [];
     for (const b of swlList) {
-      const st = swlState(b, now);
+      const st = swlState(b, now, Math.max(ahead, SWL_SOON_MIN));
       if (!st) continue;
       if (when === 'now' && !st.on) continue;
-      if (when === 'soon' && !st.on && !(st.startsIn <= SWL_SOON_MIN)) continue;
+      if (ahead && !st.on && !(st.startsIn <= ahead)) continue;
       inView.push([b, st]);
     }
-    const rows = [];
+    const pool = [];
     for (const [b, st] of inView) {
       if (hideUtility && b.utility) continue;
       if (kind && b.kind !== kind) continue;
@@ -7214,13 +7295,16 @@
       const score = chance ? chance.score : -1;
       if (minScore > 0 && score <= minScore) continue;
       if (hideUnrated && score <= 0) continue;
-      rows.push({ ...b, left, status, chance: score, chanceInfo: chance, cls: st.on ? 'swl-on' : st.ended ? 'swl-later' : st.startsIn <= SWL_SOON_MIN ? 'swl-soon' : 'swl-later' });
+      pool.push({ ...b, left, status, chance: score, chanceInfo: chance, cls: st.on ? 'swl-on' : st.ended ? 'swl-later' : st.startsIn <= SWL_SOON_MIN ? 'swl-soon' : 'swl-later' });
     }
+    const station = swlStationChoice(pool);
+    const rows = station ? pool.filter(r => r.station === station) : pool;
     // The Chance column's first click puts the best first (the arrow then shows "ascending": most likely on top)
     const sorted = swlSortState.col === 'chance' ? rows.sort((a, b) => (b.chance - a.chance) * (swlSortState.dir === 'asc' ? 1 : -1) || a.khz - b.khz)
       : swlSortState.col ? genericSort(rows, swlSortState) : rows.sort((a, b) => a.khz - b.khz || a.start - b.start);
     const shown = sorted.slice(0, SWL_MAX_ROWS);
-    const what = when === 'now' ? 'on the air now' : when === 'soon' ? 'on now or starting soon' : 'today';
+    const what = when === 'now' ? 'on the air now' : !ahead ? 'today'
+      : `on now or starting in the next ${ahead === 60 ? 'hour' : `${ahead / 60} hours`}`;
     countEl.textContent = rows.length === inView.length ? `${rows.length.toLocaleString()} ${what}` : `${rows.length.toLocaleString()} of ${inView.length.toLocaleString()} ${what}`;
     if (!shown.length) {
       body.textContent = '';
@@ -7250,7 +7334,8 @@
     () => updateTabSortIndicators('swlTable', 'data-wcol', swlSortState), renderSwlTab, 'data-wcol');
   document.querySelectorAll('#swlTable th[data-wcol]').forEach(th =>
     th.addEventListener('click', () => handleSwlHeader(th.dataset.wcol)));
-  ['swlFilterWhen', 'swlFilterBand', 'swlFilterTarget', 'swlHideUtility', 'swlUtilityKind', 'swlFilterStars', 'swlHideUnrated'].forEach(id => document.getElementById(id).addEventListener('change', renderSwlTab));
+  ['swlFilterWhen', 'swlFilterBand', 'swlFilterTarget', 'swlFilterStation', 'swlKind', 'swlFilterStars', 'swlHideUnrated'].forEach(id => document.getElementById(id).addEventListener('change', () => { if (id !== 'swlFilterStation') saveSwlFilters(); renderSwlTab(); }));
+  applySwlFilters();
   document.getElementById('swlFilterLang').addEventListener('change', () => {
     const v = document.getElementById('swlFilterLang').value;
     if (v) localStorage.setItem(KEY_SWL_LANG, v); else localStorage.removeItem(KEY_SWL_LANG);
@@ -7258,13 +7343,13 @@
   });
   document.getElementById('swlFilterText').addEventListener('input', renderSwlTab);
   document.getElementById('swlBtnClear').addEventListener('click', () => {
-    ['swlFilterBand', 'swlFilterLang', 'swlFilterTarget', 'swlFilterText'].forEach(id => document.getElementById(id).value = '');
+    ['swlFilterBand', 'swlFilterLang', 'swlFilterTarget', 'swlFilterStation', 'swlFilterText'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('swlFilterWhen').value = 'now';
-    document.getElementById('swlHideUtility').checked = true;
-    document.getElementById('swlUtilityKind').value = '';
+    document.getElementById('swlKind').value = 'bc';
     document.getElementById('swlFilterStars').value = '0';
     document.getElementById('swlHideUnrated').checked = false;
     localStorage.removeItem(KEY_SWL_LANG);
+    localStorage.removeItem(KEY_SWL_FILTERS);
     renderSwlTab();
   });
   setInterval(() => { if (currentTab === 'swl') renderSwlTab(); }, 60000);
