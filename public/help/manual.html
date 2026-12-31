@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spot On User Manual</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<div class="page">
+  <div class="topnav">
+    <span class="brand">Spot On Help</span>
+    <a href="index.html">Help home</a><a href="quickstart.html">Quick Start</a><a href="quickref.html">Quick Reference Sheet</a>
+    <span class="printbtn"><button class="print" onclick="window.print()">Print</button></span>
+  </div>
+
+  <h1>User Manual</h1>
+  <p class="lead">Spot On is a dashboard for amateur radio operators. It shows what is on the air right now, and what is coming up, in one web page on your own PC.</p>
+
+  <h2>Contents</h2>
+  <ol class="toc">
+    <li><a href="#what">What Spot On does</a></li>
+    <li><a href="#start">Installing, starting and stopping</a></li>
+    <li><a href="#window">The window at a glance</a></li>
+    <li><a href="#everywhere">Things that work the same everywhere</a></li>
+    <li><a href="#top">The top of the window</a></li>
+    <li><a href="#spots">Live Spots</a></li>
+    <li><a href="#se">Special Events</a></li>
+    <li><a href="#contests">Contests</a></li>
+    <li><a href="#nets">Active Nets</a></li>
+    <li><a href="#skcc">SKCC</a></li>
+    <li><a href="#pota">POTA</a></li>
+    <li><a href="#news">News</a></li>
+    <li><a href="#swl">Shortwave</a></li>
+    <li><a href="#rbn">RBN</a></li>
+    <li><a href="#dmr">DMR</a></li>
+    <li><a href="#colonies">13 Colonies</a></li>
+    <li><a href="#fd">Field Day</a></li>
+    <li><a href="#console">Console and Search</a></li>
+    <li><a href="#configure">Configure</a></li>
+    <li><a href="#qrz">QRZ lookups</a></li>
+    <li><a href="#dupe">Dupe checking</a></li>
+    <li><a href="#lesson">The lesson bar</a></li>
+    <li><a href="#trouble">When something goes wrong</a></li>
+    <li><a href="#privacy">What leaves your PC</a></li>
+    <li><a href="#update">Updating and removing</a></li>
+  </ol>
+
+  <h2 id="what">1. What Spot On does</h2>
+  <p>When an operator hears an interesting station, they often tell everyone else by "spotting" it: callsign, frequency and a short comment. Thousands of spots are posted every hour. Spot On collects them from several places, removes the repeats, and shows them in a table you can sort and filter.</p>
+  <p>Around that it gathers the other things an operator likes to know: band conditions, special event stations, this week's contests, nets on the air, parks being activated, club activity, ham radio news, shortwave broadcast schedules and DMR activity.</p>
+  <p>Spot On only listens. It never transmits, never controls your radio and never changes your logbook.</p>
+
+  <h2 id="start">2. Installing, starting and stopping</h2>
+  <h3>Installing</h3>
+  <p>Run <strong>SpotOn-Setup</strong>. Windows may show a blue "Windows protected your PC" screen because the setup program is not signed by a company: click <strong>More info</strong>, then <strong>Run anyway</strong>. No administrator password is needed.</p>
+  <p>The setup asks for your callsign (needed), your grid square (optional), a QRZ.com login (optional) and whether you use Ham Radio Deluxe for logging (optional). Everything can be changed later in <a href="#configure">Configure</a>.</p>
+  <h3>Starting</h3>
+  <p>Double-click the <strong>Spot On</strong> icon on the desktop, or pick Spot On from the Start menu. No window appears at first. After a few seconds your web browser opens with Spot On in it. The first start after switching the PC on can take up to half a minute.</p>
+  <h3>Stopping</h3>
+  <p>Close the Spot On tab, or the whole browser. About 15 seconds later Spot On shuts itself down. There is nothing else to close.</p>
+  <div class="note">Spot On runs inside your web browser but it is not a web site: the program is on your own PC. That is why the address at the top of the browser reads <strong>localhost</strong>.</div>
+
+  <h2 id="window">3. The window at a glance</h2>
+  <figure><img src="img/overview.png" alt="The Spot On window with numbered parts"><figcaption>The main window. The numbers are explained below.</figcaption></figure>
+  <table>
+    <tr><td><span class="num">1</span></td><td><strong>Configure, Connect, Disconnect.</strong> Configure holds your settings. Connect starts collecting spots; Disconnect stops. Beside them are the Dupe Mode tick box and the Dupe Panel button (see <a href="#dupe">Dupe checking</a>) and the <strong>Help</strong> button: these guides, the version you are running, and a check for a newer one (see <a href="#update">Updating and removing</a>).</td></tr>
+    <tr><td><span class="num">2</span></td><td><strong>Clocks.</strong> UTC (the time used on the air) and your local time.</td></tr>
+    <tr><td><span class="num">3</span></td><td><strong>Solar numbers.</strong> Today's conditions on the sun, which decide how well the bands work.</td></tr>
+    <tr><td><span class="num">4</span></td><td><strong>Band strip.</strong> One mark per band, colored by how busy it is right now.</td></tr>
+    <tr><td><span class="num">5</span></td><td><strong>Search All.</strong> Looks for a callsign, band or any word on every tab at once.</td></tr>
+    <tr><td><span class="num">6</span></td><td><strong>Tabs.</strong> Each tab is one kind of information. Drag a tab sideways to change the order.</td></tr>
+    <tr><td><span class="num">7</span></td><td><strong>Filter bar.</strong> Narrows the table below it. Each tab has its own.</td></tr>
+    <tr><td><span class="num">8</span></td><td><strong>Status.</strong> Tells you whether the spot sources are working.</td></tr>
+    <tr><td><span class="num">9</span></td><td><strong>Lesson bar.</strong> A small thing to learn, changed every time you change tab.</td></tr>
+  </table>
+
+  <h2 id="everywhere">4. Things that work the same everywhere</h2>
+  <ul>
+    <li><strong>Rest the mouse on something</strong> and an explanation appears. This works on buttons, tabs, column headings, colored marks and text that has been cut short with "…".</li>
+    <li><strong>The hand pointer</strong> means "this can be clicked".</li>
+    <li><strong>Sort a table</strong> by clicking a column heading. The first click sorts one way, the second click the other way, the third click puts the table back in its normal order. A small arrow shows which column is in charge.</li>
+    <li><strong>Make a column wider</strong> by dragging the line between two headings.</li>
+    <li><strong>Filter</strong> with the boxes above the table. <span class="btn">Clear</span> removes every filter on that tab. The count at the right says how many rows are shown out of how many there are.</li>
+    <li><strong>An empty table always says why</strong> it is empty, for example "Press Connect (top left) to start receiving spots" or "No spots match the filters. Press Clear to see all 92."</li>
+    <li><strong>Click a callsign</strong> to look the station up, if you have turned on <a href="#qrz">QRZ lookups</a> or <a href="#dupe">dupe checking</a>.</li>
+    <li><strong>Links open in a new browser tab</strong>, so Spot On stays where it was.</li>
+    <li><strong>The Esc key</strong> closes whatever small window is open, one at a time.</li>
+    <li><strong>Age</strong> means how long ago the station was heard: "3m" is three minutes. Times ending in Z are UTC.</li>
+  </ul>
+
+  <h2 id="top">5. The top of the window</h2>
+  <h3>Connect and the status oval</h3>
+  <p><span class="btn go">Connect</span> starts every spot source that is ticked in Configure. The oval at the top right then tells you how it went:</p>
+  <table>
+    <tr><td><span class="dot bg-grey"></span>Grey</td><td>Disconnected. Nothing is being collected.</td></tr>
+    <tr><td><span class="dot bg-yellow"></span>Yellow</td><td>Connecting.</td></tr>
+    <tr><td><span class="dot bg-green"></span>Green</td><td>Connected. Every source is working; their names are listed.</td></tr>
+    <tr><td><span class="dot bg-amber"></span>Orange</td><td>Some sources work and some do not. The ones that do not are named. Spot On keeps trying them.</td></tr>
+    <tr><td><span class="dot bg-red"></span>Red</td><td>No source is working. Usually the internet connection.</td></tr>
+  </table>
+  <p>Rest the mouse on the oval to read the reason for each source that is not working. You do not need to do anything: Spot On retries by itself, a little less often each time. <span class="btn stop">Disconnect</span> stops everything, including the retrying.</p>
+  <p>Several tabs do not need Connect at all: Contests, Active Nets, News, Shortwave, DMR, the solar numbers and the band strip load by themselves.</p>
+
+  <h3>Solar numbers</h3>
+  <figure><img src="img/solar-tooltip.png" alt="The explanation that appears over the SFI number"><figcaption>Rest the mouse on a solar number for what it means and what today's value tells you.</figcaption></figure>
+  <table>
+    <tr><th>Number</th><th>What it is</th><th>Good for radio when</th></tr>
+    <tr><td>SSN</td><td>Sunspot number</td><td>high</td></tr>
+    <tr><td>SFI</td><td>Solar flux</td><td>high (100 and up helps the higher bands)</td></tr>
+    <tr><td>A</td><td>Geomagnetic activity over the day</td><td>low (7 or less)</td></tr>
+    <tr><td>Kp</td><td>Geomagnetic activity now</td><td>low (3 or less)</td></tr>
+    <tr><td>X-Ray</td><td>Solar flares</td><td>A or B class; M and X can black out the bands</td></tr>
+  </table>
+  <p>Each number is <span class="green">green</span> when it is good for radio, <span class="amber">amber</span> when fair, <span class="red">red</span> when poor. The numbers are refreshed every 15 minutes. If they cannot be loaded, a short amber note such as "Solar data old" appears beside them.</p>
+
+  <h3>Band strip</h3>
+  <p>The row marked <strong>BANDS</strong> has one mark for each band from 160 to 6 meters.</p>
+  <table>
+    <tr><td><span class="green">Green</span></td><td>Open: plenty of stations being heard, or the forecast is good.</td></tr>
+    <tr><td><span class="amber">Amber</span></td><td>A little activity.</td></tr>
+    <tr><td><span class="red">Red</span></td><td>Dead.</td></tr>
+    <tr><td><span class="grey">Grey</span></td><td>Not known yet.</td></tr>
+    <tr><td><strong>Bold</strong></td><td>Stations are actually being heard. Plain means it is only the forecast.</td></tr>
+  </table>
+  <ul>
+    <li>Rest the mouse on a band to see why it has that color, and which countries are being heard.</li>
+    <li>Click a band to open Live Spots showing only that band.</li>
+    <li>Click the label to switch between <strong>BANDS · WORLD</strong> (busy anywhere) and <strong>BANDS · NEAR ME</strong> (heard by receivers near you). "Near me" needs your Home Grid in Configure.</li>
+    <li>The <strong>PSK</strong> mark at the end is green when the live feed from PSK Reporter is working. That feed also needs your Home Grid.</li>
+  </ul>
+
+  <h3>Search All</h3>
+  <p>Type a callsign, a park number, a band such as <kbd>20m</kbd> or any word, and press <kbd>Enter</kbd> or <span class="btn">Search</span>. The results from Live Spots, POTA, RBN, Special Events and DMR open together on the <strong>Search</strong> tab. The small ✕ in the box empties it.</p>
+  <figure><img src="img/search.png" alt="Search results for 20m"><figcaption>Searching for "20m". The Type column says which tab each row came from.</figcaption></figure>
+
+  <h2 id="spots">6. Live Spots</h2>
+  <p>The main table: stations being reported on the air right now. Newest first.</p>
+  <figure><img src="img/live-spots.png" alt="The Live Spots tab"></figure>
+  <table>
+    <tr><th>Column</th><th>Meaning</th></tr>
+    <tr><td>Time, Age</td><td>When the station was heard (UTC) and how long ago.</td></tr>
+    <tr><td>Band, Mode, Freq</td><td>Where to find it. Frequency is in kHz. The mode is worked out from the comment and the frequency, so now and then it is a guess.</td></tr>
+    <tr><td>DX Call</td><td>The station that was heard, with its country underneath. A small <strong>SE</strong> mark means it is a special event station; <strong>SKCC</strong> means a Straight Key Century Club member on CW.</td></tr>
+    <tr><td>Comment</td><td>What the spotter wrote.</td></tr>
+    <tr><td>Spotter</td><td>Who heard it. Remember that a station heard in Europe may not be audible where you are.</td></tr>
+    <tr><td>Source</td><td>Which source reported it. The same spot from two sources is shown once, with both names.</td></tr>
+  </table>
+  <p><strong>Filters:</strong> Band, Mode, Source, a Search box, and <strong>US Spotters Only</strong>, which keeps only stations heard by someone in the United States: a good way to see what you have a real chance of hearing from North America.</p>
+
+  <h2 id="se">7. Special Events</h2>
+  <p>Special event stations are on the air for an anniversary, a festival or a commemoration, often with an unusual callsign and a certificate or QSL card. This tab combines three published calendars (the ARRL, the VA3RJ DX Calendar and 425 DX News) and needs Connect.</p>
+  <figure><img src="img/special-events.png" alt="The Special Events tab"></figure>
+  <ul>
+    <li><strong>Status</strong> is <span class="green">ACTIVE</span> (on now), <span class="blue">UPCOMING</span> or EXPIRED. An amber "ACTIVE?" means the calendar gave only one of the two dates.</li>
+    <li><strong>Heard Today</strong>, at the top, appears when a special event station has been spotted in the last 24 hours. Those are the ones to chase.</li>
+    <li><strong>Click a row</strong> for everything known about the event: dates, frequencies, how to get the QSL card, the web site.</li>
+    <li>The <strong>Status</strong> filter starts at "Active + Upcoming". Choose "All" to see expired events and ones with uncertain dates.</li>
+    <li><strong>Source Health</strong>, at the bottom, shows whether each calendar loaded.</li>
+  </ul>
+
+  <h2 id="contests">8. Contests</h2>
+  <p>This week's contests from the WA7BNM Contest Calendar, in three groups: <strong>On Now</strong>, <strong>Coming Up This Week</strong> and <strong>Ended This Week</strong>. Times are UTC; rest the mouse on a time to see it in your local time. The <strong>Rules</strong> link opens that contest's page on the calendar's site.</p>
+  <figure><img src="img/contests.png" alt="The Contests tab"></figure>
+  <p>Tick <strong>Hide weekly mini-contests</strong> to leave out the short weekly events and see only the larger contests. This tab does not need Connect.</p>
+
+  <h2 id="nets">9. Active Nets</h2>
+  <p>Nets are scheduled on-air meetings. This tab shows nets running right now (from NetLogger) and nets scheduled soon (from NetFinder). It does not need Connect.</p>
+  <figure><img src="img/nets.png" alt="The Active Nets tab"></figure>
+  <ul>
+    <li><strong>Click a net's name</strong> for its details.</li>
+    <li><span class="btn">Spots</span> looks for spots on that net's frequency. <span class="btn">Copy Freq</span> copies the frequency so you can paste it elsewhere. The callsign button looks up the operator who opened the net.</li>
+    <li>Click the <strong>★</strong> beside a net to make it a favorite. <span class="btn">+ Add Favorite Net</span> adds one by hand, even if it is not in either list. Favorites get their own section.</li>
+    <li>An amber <strong>STALE</strong> mark means the list could not be refreshed and you are looking at the last copy that loaded.</li>
+  </ul>
+
+  <h2 id="skcc">10. SKCC</h2>
+  <p>For members and friends of the Straight Key Century Club, a club for hand-sent Morse code.</p>
+  <figure><img src="img/skcc.png" alt="The SKCC tab"></figure>
+  <ul>
+    <li><strong>Members On The Air</strong> lists club members heard on CW in the last 30 minutes, with their member number and level (Centurion, Tribune, Senator). For many more, start an RBN CW feed on the <a href="#rbn">RBN tab</a>.</li>
+    <li><strong>K3Y Straight Key Month</strong> appears by itself around January. Click an area's light when you have worked it: it turns green, and the sweep counts go up.</li>
+    <li><strong>SKCC Events</strong> lists the club's regular events with the next date of each. A banner appears while one is running.</li>
+    <li><span class="btn">Open SKCC Sked page</span> and <span class="btn">SKCC website</span> open the club's own pages.</li>
+  </ul>
+
+  <h2 id="pota">11. POTA</h2>
+  <p>Parks on the Air: operators set up in parks, and everyone else tries to contact them. This tab lists who is in which park right now. It needs Connect.</p>
+  <figure><img src="img/pota.png" alt="The POTA tab"></figure>
+  <ul>
+    <li>Click the <strong>Park</strong> number for a short description of the park.</li>
+    <li>Click the <strong>Park Name</strong> to open that park's page on the POTA web site.</li>
+    <li><span class="btn">POTA awards</span> opens your own awards progress on the POTA site (it asks you to log in there).</li>
+    <li>Filters: Band, Mode, Activator, Park, Location (for example <kbd>US-OH</kbd>) and Search.</li>
+  </ul>
+
+  <h2 id="news">12. News</h2>
+  <p>Ham radio headlines from ten sites, ranked so that the real news comes first and the routine items (podcast episodes, weekly round-ups) come after. Click a headline to read the story on its own site. Refreshed every 15 minutes; no Connect needed.</p>
+  <figure><img src="img/news.png" alt="The News tab"></figure>
+  <ul>
+    <li>The number on the <strong>News</strong> tab is how many stories have arrived since you last looked. Those stories carry a <strong>NEW</strong> mark.</li>
+    <li>Tick <strong>New stories only</strong> to see just those.</li>
+    <li>Rest the mouse on a story's score to see how it was ranked.</li>
+    <li>The lines at the bottom show whether each site loaded.</li>
+  </ul>
+
+  <h2 id="swl">13. Shortwave</h2>
+  <p>Shortwave broadcast stations: who is on the air right now, on which frequency, in which language and aimed where. The schedule is loaded the first time you open the tab; no Connect needed.</p>
+  <figure><img src="img/shortwave.png" alt="The Shortwave tab"><figcaption>English-language broadcasts on the air now.</figcaption></figure>
+  <h3>Reading the table</h3>
+  <table>
+    <tr><td>Freq, Band</td><td>Frequency in kHz and the broadcast band.</td></tr>
+    <tr><td>Time, Status</td><td>The scheduled time in UTC, and "On now — 25 min left" or "Starts in 12 min". Rest the mouse on the time for your local time.</td></tr>
+    <tr><td>Chance</td><td>Five stars: how likely you are to hear it where you live. See below.</td></tr>
+    <tr><td>Station</td><td>Click the name to open the station's web site, or a web search for it when Spot On has no address.</td></tr>
+    <tr><td>Power</td><td>Transmitter power in kilowatts, where it is published. Rest the mouse on it for the transmitter site and the direction of its antenna.</td></tr>
+    <tr><td>Country, Language, Beamed To</td><td>Whose station it is, what it is speaking, and which part of the world it is aimed at.</td></tr>
+  </table>
+  <h3>The stars</h3>
+  <p>The stars are an estimate, built from the distance, the frequency against today's solar numbers, day or night along the path, the power and the antenna direction. <strong>Rest the mouse on the stars</strong> to see each of those in a sentence. Click the <strong>Chance</strong> heading to put the best first.</p>
+  <div class="warn">The stars need your <strong>Home Grid</strong> (in Configure). They are a rule of thumb, not a promise: local noise and your own antenna are not in them. The listing itself is a schedule; stations do sometimes change it without notice.</div>
+  <h3>Filters</h3>
+  <ul>
+    <li><strong>Show:</strong> on the air now, on now or starting within the hour, or the whole day.</li>
+    <li><strong>Band, Language, Beamed to, Search.</strong> Your language choice is remembered.</li>
+    <li><strong>Hide utility stations</strong> (ticked to begin with) leaves out stations that are not broadcasters. Untick it and the list beside it lets you see one kind on its own: ships and coast stations, aircraft stations, weather fax and data, numbers and mystery stations, or pirates, beacons and others.</li>
+    <li><strong>Stars more than</strong> keeps only stations rated higher than the number you pick. At 0 nothing is left out.</li>
+    <li><strong>Hide unrated</strong> hides the stations with no stars.</li>
+  </ul>
+
+  <h2 id="rbn">14. RBN</h2>
+  <p>The Reverse Beacon Network is a worldwide set of automatic receivers ("skimmers") that report every CW and digital signal they decode. It is very busy: hundreds of reports a minute. For that reason it does not start with Connect.</p>
+  <figure><img src="img/rbn.png" alt="The RBN tab before a feed is started"></figure>
+  <ul>
+    <li>Press <span class="btn">Start</span> beside <strong>RBN CW/RTTY</strong> or <strong>RBN FT8</strong>. <span class="btn">Stop</span> ends it.</li>
+    <li>The <strong>Skimmer Filter</strong> chooses whose ears to use: all skimmers, the nearest 5, 10 or 25 to you, those within a distance, one region, or your favorites. The nearest ones show you what can be heard from your part of the world. The line under the buttons always says what the filter is doing.</li>
+    <li>The distance choices need your <strong>Home Grid</strong>.</li>
+    <li><strong>Signal dB</strong> is how strong the signal was at that skimmer; <strong>Speed</strong> is the Morse speed in words per minute.</li>
+  </ul>
+  <div class="tip">A classic use: call CQ on CW, then search for your own callsign here to see who heard you and how well.</div>
+
+  <h2 id="dmr">15. DMR</h2>
+  <p>Live activity on the BrandMeister digital voice network: who is talking right now, and which talkgroups have been busiest in the last 15 minutes. It runs only while this tab is on screen.</p>
+  <figure><img src="img/dmr.png" alt="The DMR tab"></figure>
+  <ul>
+    <li>The link in the <strong>Listen (Hoseline)</strong> column opens BrandMeister's own web player for that talkgroup in a new tab.</li>
+    <li>Click the <strong>★</strong> to keep a talkgroup under <strong>My Talkgroups</strong>, or add one by its number.</li>
+    <li>Counting starts when you open the tab, so the "last 15 minutes" figures take 15 minutes to become complete. The line at the bottom says so.</li>
+  </ul>
+
+  <h2 id="colonies">16. 13 Colonies</h2>
+  <p>For the 13 Colonies special event held each year around the Fourth of July. The chart has one row for each of the 16 stations (K2A to K2M and three bonus stations) and a light for Voice, Digital and CW.</p>
+  <figure><img src="img/colonies.png" alt="The 13 Colonies tab"></figure>
+  <ul>
+    <li>A <span class="red">hollow red ring</span> is still wanted. Click it when you have worked that station: it becomes a <span class="green">green dot</span>.</li>
+    <li>The table underneath shows only spots of stations you still need. Your marks are kept from one day to the next.</li>
+  </ul>
+
+  <h2 id="fd">17. Field Day</h2>
+  <p>For ARRL Field Day. Pick a band along the top; each band has its own chart of the 85 sections, with a light for Voice (V), Digital (D) and CW (C).</p>
+  <figure><img src="img/field-day.png" alt="The Field Day tab"></figure>
+  <ul>
+    <li>Click a light when you have worked that section on that band and mode. Its spots then leave the list below.</li>
+    <li>The <strong>All</strong> view adds the bands together: a light is green if you worked that section on any band.</li>
+    <li><span class="btn stop">Reset worked…</span> clears the marks for the band you are looking at, after asking. It is not the same as <span class="btn">Clear</span>, which only resets the filters.</li>
+  </ul>
+
+  <h2 id="console">18. Console and Search</h2>
+  <p><strong>Console</strong> is a running list of technical messages from Spot On and its sources. You will rarely need it; it helps when someone is working out why a source does not connect.</p>
+  <p><strong>Search</strong> holds the results of <a href="#top">Search All</a>.</p>
+
+  <h2 id="configure">19. Configure</h2>
+  <figure><img src="img/configure.png" alt="The Configure window"></figure>
+  <p>Press <span class="btn">Configure</span> at the top left. Nothing is saved until you press <span class="btn go">Save and Close</span>; <span class="btn">Cancel</span>, the Esc key or a click outside the window throws your changes away. If something you typed cannot be used, the line is shown in red with the reason, and nothing is saved until you correct it.</p>
+  <table>
+    <tr><th>Setting</th><th>What it is for</th></tr>
+    <tr><td>Login Callsign</td><td>Your callsign. The DX clusters ask for it when Spot On logs in. Needed.</td></tr>
+    <tr><td>Home Callsign</td><td>Leave empty unless you operate with a different callsign from the one you log in with.</td></tr>
+    <tr><td>Home Grid</td><td>Your Maidenhead grid square, 4 or 6 characters (for example FN31 or FN31pr). Used by the band strip's "near me" view, the RBN distance filters and the Shortwave stars. <span class="btn">Get from QRZ</span> fills it in from your QRZ page.</td></tr>
+    <tr><td>Time Zone, Format</td><td>For the Local clock. Leave Time Zone empty to follow the PC. Choose 12-hour or 24-hour.</td></tr>
+    <tr><td>QRZ XML Lookup</td><td>See <a href="#qrz">QRZ lookups</a>.</td></tr>
+    <tr><td>HRD Dupe Mode</td><td>See <a href="#dupe">Dupe checking</a>.</td></tr>
+    <tr><td>RBN Favorites</td><td>The skimmers used by the RBN tab's "Favorites" choice.</td></tr>
+    <tr><td>Spot Sources</td><td>The list of places spots come from. Tick or untick a source to use it or not. <strong>Restore default sources</strong> puts the original list back. Most people never need to change this.</td></tr>
+  </table>
+
+  <h2 id="qrz">20. QRZ lookups</h2>
+  <p>With QRZ lookups turned on, clicking any callsign shows the operator's name, town, state, country, grid square and zones, with a link to their QRZ page.</p>
+  <p>This needs your own <strong>QRZ XML subscription</strong> (a paid service from QRZ.com; an ordinary free QRZ account is not enough). In Configure, tick <strong>Enable QRZ lookups</strong>, type your QRZ user name and password, and press <span class="btn">Test QRZ Login</span> to check them before saving.</p>
+  <p>Lookups happen only when you click. Spot On never looks callsigns up by itself.</p>
+
+  <h2 id="dupe">21. Dupe checking</h2>
+  <p>"Have I worked this station before?" If you keep your log in <strong>Ham Radio Deluxe</strong> on the same PC, Spot On can answer by reading your logbook. It only reads; it never changes the log.</p>
+  <ol>
+    <li>In Configure, under HRD Dupe Mode, tick <strong>Enable HRD Logbook dupe checking</strong>. The logbook path is filled in with the usual place; change it only if your log is somewhere else. Choose how far back to look (24 hours up to "Ever").</li>
+    <li>Tick <strong>Dupe Mode</strong> at the top of the window.</li>
+    <li>Click any callsign. The <strong>Dupe Panel</strong> opens and shows every contact you have had with that station.</li>
+  </ol>
+  <table>
+    <tr><td><span class="red">DUPE</span></td><td>Already worked on this band and mode within the time you chose. Those contacts are shown in red.</td></tr>
+    <tr><td><span class="amber">WORKED BEFORE</span></td><td>Worked on this band and mode, but longer ago. Shown in yellow.</td></tr>
+    <tr><td><span class="green">NOT A DUPE</span></td><td>Not worked on this band and mode.</td></tr>
+  </table>
+  <p>The panel can be dragged anywhere and stays open. You can type any callsign into it and change the band, mode and time window there. <span class="btn">Dupe Panel</span> at the top opens it without clicking a spot.</p>
+
+  <h2 id="lesson">22. The lesson bar</h2>
+  <figure><img src="img/lesson-bar.png" alt="The lesson bar at the bottom of the window"></figure>
+  <p><span class="motto">EVERY DAY'S A SCHOOL DAY</span> is Spot On's motto. The bar along the bottom shows one short lesson about radio, and a new one appears every time you change tab. Click the bar to read the lesson in full; <span class="btn">Previous</span> and <span class="btn">Another one</span> move through them.</p>
+  <figure><img src="img/lesson-card.png" alt="A lesson opened in full"></figure>
+
+  <h2 id="trouble">23. When something goes wrong</h2>
+  <h3>Spot On does not open</h3>
+  <p>A small message window says what is wrong:</p>
+  <table>
+    <tr><th>Message</th><th>What to do</th></tr>
+    <tr><td>"another program is already using port …"</td><td>Restart the PC and try again.</td></tr>
+    <tr><td>"Spot On did not start within 30 seconds"</td><td>Wait a minute, then double-click the icon again.</td></tr>
+    <tr><td>"Spot On stopped right after it started"</td><td>Try once more. If it repeats, send the file <strong>spoton.log</strong> to whoever gave you Spot On.</td></tr>
+    <tr><td>"Node.js is not installed" or "node_modules folder is missing"</td><td>Only seen with a copy that was not installed by the setup program. Run SpotOn-Setup instead.</td></tr>
+  </table>
+  <p>Spot On keeps a diary in the file <strong>spoton.log</strong>, in the folder where it is installed. If you ask someone for help, that file is what they will want to see.</p>
+  <h3>The page says "Server not reachable" or "Spot On's server is not running"</h3>
+  <p>Spot On was stopped while the page stayed open (for example the PC went to sleep). Close the tab and double-click the Spot On icon again.</p>
+  <h3>No spots are arriving</h3>
+  <ul>
+    <li>Is the status oval grey? Press <span class="btn go">Connect</span>.</li>
+    <li>Is it orange or red? Rest the mouse on it for the reason. Most often it is the internet connection or one site being down; Spot On keeps trying by itself.</li>
+    <li>Does the table say "No spots match the filters"? Press <span class="btn">Clear</span>.</li>
+  </ul>
+  <h3>A tab says NOT UPDATED, STALE or FAILED</h3>
+  <p>The site that tab reads from could not be reached. Spot On shows the last copy it has and tries again by itself. There is nothing you need to do.</p>
+  <h3>"Refreshed a moment ago — please wait a minute"</h3>
+  <p>Not an error. Spot On limits how often a Refresh button may be used, out of courtesy to the sites it reads.</p>
+  <h3>Spot On asks for the callsign again</h3>
+  <p>Type it in and press Save and Close. Your settings are kept in a file beside the program and survive clearing the browser's history.</p>
+
+  <h2 id="privacy">24. What leaves your PC</h2>
+  <p>Spot On runs on your PC and keeps your settings there. A few things are sent out so that it can work:</p>
+  <ul>
+    <li>Your <strong>callsign</strong> goes to the DX cluster and the Reverse Beacon Network when Spot On logs in to them.</li>
+    <li>If you turn on QRZ lookups, your <strong>QRZ user name and password</strong> go to QRZ.com, and so does each callsign you look up.</li>
+    <li>A <strong>park</strong> you click on is looked up at pota.app.</li>
+    <li>If you set a Home Grid, the <strong>first four characters</strong> of it and of the eight squares around it go to PSK Reporter. Your callsign is not sent there.</li>
+    <li>The tabs load their lists from the web sites named on each tab.</li>
+    <li>When you choose <strong>Check for updates</strong>, Spot On asks its download page (on github.com) for the newest version number. Nothing about you is sent.</li>
+  </ul>
+  <p>Nothing else you type leaves your PC.</p>
+  <h3>Where the information comes from</h3>
+  <p>DX clusters and DX Summit (spots) · pota.app (parks) · Reverse Beacon Network · ARRL, VA3RJ DX Calendar and 425 DX News (special events) · WA7BNM Contest Calendar · NetLogger and NetFinder (nets) · SKCC member roster · HamQSL (solar numbers) · BrandMeister (DMR) · the news sites named on the News tab.</p>
+  <p>Data from PSK Reporter by Philip Gladstone. Live spots from mqtt.pskreporter.info by Tom Fanning M0LTE. The shortwave schedule comes from the EiBi lists by Eike Bierwirth (www.eibispace.de); transmitter power comes from the HFCC public schedule (new.hfcc.org).</p>
+
+  <h2 id="update">25. Updating and removing</h2>
+  <figure><img src="img/help-menu.png" alt="The Help menu"><figcaption>The Help menu shows which version you are running.</figcaption></figure>
+  <p><strong>Which version do I have?</strong> Press <span class="btn">Help</span> at the top. The menu says "You are running Spot On" and the version number.</p>
+  <p><strong>To see whether there is a newer one,</strong> press <span class="btn">Help</span>, then <strong>Check for updates…</strong>. Spot On asks its download page and tells you one of two things:</p>
+  <ul>
+    <li><strong>"You have the latest version."</strong> Nothing to do.</li>
+    <li><strong>"Spot On … is available."</strong> It lists what is new and asks whether you want to download it. Press <span class="btn go">Download</span> and your browser saves the file <strong>SpotOn-Setup</strong>, usually in your Downloads folder. When it has finished, open that file. Windows may show its "protected your PC" screen: click More info, then Run anyway. Press <span class="btn">Not now</span> to leave it for another day.</li>
+  </ul>
+  <p>Spot On never checks by itself and never installs anything by itself. The check sends nothing about you.</p>
+  <p><strong>Installing the newer version</strong> puts it over the old one, skips the setup questions and keeps all your settings, favorites and worked marks.</p>
+  <p><strong>To remove Spot On,</strong> open the Start menu, find Spot On and choose <strong>Uninstall Spot On</strong>. It asks whether to remove your settings too.</p>
+
+  <p class="foot"><span class="motto">EVERY DAY'S A SCHOOL DAY</span> &nbsp;·&nbsp; Spot On User Manual</p>
+</div>
+</body>
+</html>

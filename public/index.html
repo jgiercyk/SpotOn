@@ -52,6 +52,19 @@
   #btnShowDupePanel { border-color: #5a3a8a; color: #c0a8f0; }
   #btnShowDupePanel:hover:not(:disabled) { background: #2a1a4a; }
 
+  #helpMenu { display: none; position: fixed; z-index: 950; min-width: 230px; background: #1a1a2e; border: 1px solid #3a4a6a; border-radius: 6px; padding: 5px 0; box-shadow: 0 6px 24px rgba(0,0,0,0.6); }
+  #helpMenu a, #helpMenu button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; padding: 6px 14px; color: #E6E6E6; font-size: 13px; text-decoration: none; cursor: pointer; }
+  #helpMenu a:hover, #helpMenu button:hover:not(:disabled) { background: #2a2a4a; }
+  #helpMenu .help-sep { border-top: 1px solid #2a2a4a; margin: 5px 0; }
+  #helpMenu .help-version { padding: 4px 14px; color: #BFC7D5; font-size: 12px; }
+  #updateCard { display: none; position: fixed; left: 50%; top: 90px; transform: translateX(-50%); width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 150px); overflow-y: auto; background: #1a1a2e; border: 1px solid #3a4a6a; border-radius: 6px; padding: 16px 18px; z-index: 960; box-shadow: 0 6px 24px rgba(0,0,0,0.6); }
+  #updateCard h3 { font-size: 15px; color: #7eb8f7; margin-bottom: 8px; }
+  #updateCard p { font-size: 13px; color: #E6E6E6; line-height: 1.5; margin-bottom: 8px; }
+  #updateCard .update-notes { white-space: pre-wrap; font-size: 12px; color: #BFC7D5; background: #12121f; border: 1px solid #2a2a4a; border-radius: 4px; padding: 8px 10px; margin-bottom: 10px; max-height: 190px; overflow-y: auto; }
+  #updateCard .update-bad { color: #ffb74d; }
+  #updateCard .update-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+  #updateCard .update-go { border-color: #3a7a3a; color: #80d880; }
+
   #statusBadge {
     font-size: 11px; padding: 3px 9px; border-radius: 10px; font-weight: 600;
     background: #333; color: #BFC7D5; transition: background 0.3s, color 0.3s;
@@ -972,6 +985,7 @@
   <button id="btnDisconnect" disabled title="Stop collecting spots from all sources">Disconnect</button>
   <label id="dupeToggleLabel" title="When ticked, clicking a callsign checks your HRD logbook to see if you have already worked that station"><input type="checkbox" id="dupeToggle"> Dupe Mode</label>
   <button id="btnShowDupePanel" title="Open the dupe-check window to look up any callsign in your HRD logbook">Dupe Panel</button>
+  <button id="btnHelp" title="The guides, the version of Spot On you are running, and a check for a newer one">Help</button>
   <span id="statusBadge" class="disconnected">Disconnected</span>
 </header>
 
@@ -1066,6 +1080,20 @@
   <select id="swlFilterTarget"><option value="">Anywhere</option></select>
   <label>Search</label><input type="text" class="short-input" id="swlFilterText" placeholder="station, country, kHz…" maxlength="100">
   <label title="Hides coast stations, weather fax, aircraft weather and numbers stations: stations that never use a broadcast band"><input type="checkbox" id="swlHideUtility" checked> Hide utility stations</label>
+  <select id="swlUtilityKind" disabled title="Untick &quot;Hide utility stations&quot; to choose one kind of utility station to list on its own. The kinds are a best guess from each station's name and frequencies.">
+    <option value="">All stations</option>
+    <option value="sea">Only ships and coast stations</option>
+    <option value="air">Only aircraft stations</option>
+    <option value="weather">Only weather fax and data</option>
+    <option value="numbers">Only numbers and mystery stations</option>
+    <option value="other">Only pirates, beacons and others</option>
+  </select>
+  <label title="Lists only the stations whose Chance rating is higher than this many stars. At 0 nothing is left out.">Stars more than</label>
+  <select id="swlFilterStars" title="Lists only the stations whose Chance rating is higher than this many stars. At 0 nothing is left out.">
+    <option value="0">0</option><option value="1">½</option><option value="2">1</option><option value="3">1½</option><option value="4">2</option>
+    <option value="5">2½</option><option value="6">3</option><option value="7">3½</option><option value="8">4</option><option value="9">4½</option>
+  </select>
+  <label title="Hides the stations with no stars: the ones rated 0, and the ones Spot On cannot rate because the transmitter's position is not known"><input type="checkbox" id="swlHideUnrated"> Hide unrated</label>
   <button id="swlBtnClear">Clear</button>
   <span id="swlCount" class="spot-count"></span>
 </div>
@@ -2100,6 +2128,15 @@
 
 <div id="schoolBar" title="Something to learn. Click to read it in full, or to see another."></div>
 <div id="schoolCard"></div>
+<div id="helpMenu">
+  <a href="/help/quickstart.html" target="_blank" rel="noopener noreferrer">Quick Start</a>
+  <a href="/help/manual.html" target="_blank" rel="noopener noreferrer">User Manual</a>
+  <a href="/help/quickref.html" target="_blank" rel="noopener noreferrer">Quick Reference Sheet</a>
+  <div class="help-sep"></div>
+  <div class="help-version" id="helpVersion">Spot On</div>
+  <button id="btnCheckUpdate" title="Asks Spot On's download page whether a newer version has been published. Nothing about you is sent.">Check for updates…</button>
+</div>
+<div id="updateCard"></div>
 
 <script>
   // --- Constants ---
@@ -4185,6 +4222,83 @@
     if (!e.target.closest('#schoolCard') && !e.target.closest('#schoolBar')) document.getElementById('schoolCard').style.display = 'none';
   });
   setTimeout(schoolAdvance, 0);        // the first lesson; esc() is defined further down
+
+  // ---- Help menu: the guides, the running version, and a check for a newer one ----
+  let appVersion = '';
+  function helpMenuOpen() { return document.getElementById('helpMenu').style.display === 'block'; }
+  function closeHelpMenu() { document.getElementById('helpMenu').style.display = 'none'; }
+  function openHelpMenu() {
+    const menu = document.getElementById('helpMenu'), r = document.getElementById('btnHelp').getBoundingClientRect();
+    menu.style.display = 'block';
+    menu.style.top = `${Math.round(r.bottom + 4)}px`;
+    menu.style.left = `${Math.round(Math.max(4, Math.min(r.left, window.innerWidth - menu.offsetWidth - 4)))}px`;
+  }
+  function closeUpdateCard() { document.getElementById('updateCard').style.display = 'none'; }
+  function showUpdateCard(html) {
+    const card = document.getElementById('updateCard');
+    card.innerHTML = `<h3>Check for updates</h3>${html}`;
+    card.style.display = 'block';
+  }
+  const UPDATE_CLOSE_BUTTON = '<div class="update-buttons"><button data-update="close">Close</button></div>';
+  let updateFound = null;              // the answer of the last check, for the Download button
+  async function checkForUpdate() {
+    showUpdateCard('<p>Checking for a newer version…</p>');
+    let u;
+    try { u = await getJson('/api/update-check'); }
+    catch (e) { showUpdateCard(`<p class="update-bad">${esc(plainError(e))}</p><p>Check your internet connection and try again later.</p>${UPDATE_CLOSE_BUTTON}`); return; }
+    updateFound = u;
+    const have = u.current ? `version ${esc(u.current)}` : 'a version Spot On cannot read';
+    if (u.newer === true) {
+      const link = safeUrl(u.downloadUrl) || safeUrl(u.pageUrl);
+      showUpdateCard(`<p><strong>Spot On ${esc(u.latest)} is available.</strong> You are running ${have}.</p>
+        ${u.notes ? `<div class="update-notes">${esc(u.notes)}</div>` : ''}
+        ${link ? `<p>Do you want to download version ${esc(u.latest)} now?</p>
+          <div class="update-buttons"><button data-update="close">Not now</button><button class="update-go" data-update="download">${u.downloadUrl ? `Download ${esc(u.latest)}` : 'Open the download page'}</button></div>`
+          : `<p class="update-bad">The download address could not be read. Ask the person who gave you Spot On for the new version.</p>${UPDATE_CLOSE_BUTTON}`}`);
+    } else if (u.newer === false && u.current === u.latest) {
+      showUpdateCard(`<p><strong>You have the latest version</strong> (${esc(u.current)}). There is nothing to download.</p>${UPDATE_CLOSE_BUTTON}`);
+    } else if (u.newer === false) {
+      showUpdateCard(`<p>You are running ${have}; the newest published version is ${esc(u.latest)}. There is nothing to download.</p>${UPDATE_CLOSE_BUTTON}`);
+    } else {
+      showUpdateCard(`<p class="update-bad">The newest published version is ${esc(u.latest)}, but Spot On could not read its own version to compare.</p>${UPDATE_CLOSE_BUTTON}`);
+    }
+  }
+  function downloadUpdate() {
+    const u = updateFound;
+    const link = u && (safeUrl(u.downloadUrl) || safeUrl(u.pageUrl));
+    if (!link) return;
+    const a = document.createElement('a');
+    a.href = link; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    document.body.appendChild(a); a.click(); a.remove();
+    showUpdateCard(u.downloadUrl
+      ? `<p><strong>The download has started.</strong> Your browser saves <strong>${esc(u.fileName)}</strong>, usually in your Downloads folder.</p>
+         <p>When it has finished, open that file. Windows may show a "protected your PC" screen: choose More info, then Run anyway. It installs over this version and keeps all your settings.</p>${UPDATE_CLOSE_BUTTON}`
+      : `<p>The download page has opened in a new browser tab. Download the file named SpotOn-Setup there and open it. It installs over this version and keeps all your settings.</p>${UPDATE_CLOSE_BUTTON}`);
+  }
+  document.getElementById('btnHelp').addEventListener('click', () => { if (helpMenuOpen()) closeHelpMenu(); else openHelpMenu(); });
+  document.getElementById('helpMenu').addEventListener('click', e => { if (e.target.closest('a')) closeHelpMenu(); });
+  document.getElementById('btnCheckUpdate').addEventListener('click', () => { closeHelpMenu(); checkForUpdate(); });
+  document.getElementById('updateCard').addEventListener('click', e => {
+    const act = e.target.closest('[data-update]');
+    if (!act) return;
+    if (act.dataset.update === 'download') downloadUpdate(); else closeUpdateCard();
+  });
+  document.addEventListener('mousedown', e => {
+    if (!e.target.closest('#helpMenu') && !e.target.closest('#btnHelp')) closeHelpMenu();
+  });
+  window.addEventListener('resize', closeHelpMenu);
+  // The version shown in the Help menu. Asked once the page script has finished (getJson is defined further down).
+  setTimeout(async () => {
+    const line = document.getElementById('helpVersion');
+    try {
+      appVersion = (await getJson('/api/version')).version || '';
+      line.textContent = appVersion ? `You are running Spot On ${appVersion}` : 'Spot On (version not known)';
+    } catch (e) {
+      // Not fatal: the menu still works; the line says why the version is missing
+      line.textContent = 'Spot On (version not known)';
+      line.title = plainError(e);
+    }
+  }, 0);
 
   function matchesRbnFilters(s) {
     const band    = document.getElementById('rbnFilterBand').value;
@@ -6585,6 +6699,30 @@
       return khz >= from - margin && khz <= to + margin;
     });
   }
+  // What kind of utility station it is. The schedule does not say, so this goes by the station's name and,
+  // failing that, by where most of its frequencies are: the aircraft bands or the ship bands. A best guess.
+  const SWL_UTILITY_KINDS = { sea: 'Ships and coast stations', air: 'Aircraft stations', weather: 'Weather fax and data',
+    numbers: 'Numbers and mystery stations', other: 'Pirates, beacons and others' };
+  const SWL_KIND_OTHER_RE = /pirate|beacon/i;
+  const SWL_KIND_NUMBERS_RE = /numbers|channel marker|squeaky wheel|buzzer|\bpip\b|star-star|\bspy\b/i;
+  const SWL_KIND_WEATHER_RE = /\bfax\b|\brtty\b|navtex|\bmet\b|meteo|meterolog|weather bureau/i;
+  const SWL_KIND_SEA_RE = /coastg|uscg|kystradio|maritime|marine|harbor|navy/i;
+  const SWL_KIND_AIR_RE = /volmet|aeradio|ldoc|air force|military|search and rescue/i;
+  const SWL_AIR_KHZ = [[2850, 3155], [3400, 3500], [4650, 4750], [5450, 5730], [6525, 6765], [8815, 9040], [10005, 10100],
+    [11175, 11400], [13200, 13360], [15010, 15100], [17900, 18030], [21924, 22000], [23200, 23350]];
+  const SWL_SEA_KHZ = [[1606.5, 2850], [4063, 4438], [6200, 6525], [8195, 8815], [12230, 13200], [16360, 17410],
+    [18780, 18900], [19680, 19800], [22000, 22855], [25070, 25210], [26100, 26175]];
+  const SWL_KIND_SHARE = 0.5;            // this part of a station's frequencies in the aircraft (or ship) bands decides its kind
+  function swlUtilityKind(name, khzList) {
+    const share = bands => khzList.filter(k => bands.some(([from, to]) => k >= from && k <= to)).length / (khzList.length || 1);
+    if (SWL_KIND_OTHER_RE.test(name)) return 'other';
+    if (SWL_KIND_NUMBERS_RE.test(name)) return 'numbers';
+    if (SWL_KIND_WEATHER_RE.test(name)) return 'weather';
+    if (SWL_KIND_SEA_RE.test(name)) return 'sea';
+    if (SWL_KIND_AIR_RE.test(name) || share(SWL_AIR_KHZ) >= SWL_KIND_SHARE) return 'air';
+    if (share(SWL_SEA_KHZ) >= SWL_KIND_SHARE) return 'sea';
+    return 'other';
+  }
   function swlBandLabel(mb) { return mb === SWL_MW ? 'MW/LW' : mb ? `${mb}m` : '—'; }
   // Target-area codes of the schedule (its README.TXT, section III). A code may also be a country code,
   // or one of these with C/E/N/S/W in front ("WEu" = West Europe).
@@ -6915,13 +7053,18 @@
     }
     const tally = new Map();       // station -> [frequencies listed, of which in or near a broadcast band, sends time signals or music]
     for (const b of swlList) {
-      const s = tally.get(b.station) || [0, 0, false];
-      s[0]++;
+      const s = tally.get(b.station) || [0, 0, false, []];
+      s[0]++; s[3].push(b.khz);
       if (swlNearBroadcastBand(b.khz)) s[1]++;
       if (b.langCodes.some(c => SWL_ALWAYS_BROADCAST.has(c))) s[2] = true;
       tally.set(b.station, s);
     }
-    for (const b of swlList) { const s = tally.get(b.station); b.utility = !s[2] && s[1] / s[0] < SWL_BROADCAST_SHARE; }
+    for (const b of swlList) {
+      const s = tally.get(b.station);
+      b.utility = !s[2] && s[1] / s[0] < SWL_BROADCAST_SHARE;
+      if (b.utility && s.length < 5) s.push(swlUtilityKind(b.station, s[3]));     // worked out once per station
+      b.kind = b.utility ? s[4] : '';
+    }
     // Language and target choices come from the schedule itself
     const count = new Map(), targets = new Map();
     for (const b of swlList) {
@@ -7031,8 +7174,17 @@
     const target = document.getElementById('swlFilterTarget').value;
     const text = document.getElementById('swlFilterText').value.trim().toLowerCase();
     const hideUtility = document.getElementById('swlHideUtility').checked;
+    // One kind of utility station can be listed on its own, but only while utility stations are not hidden
+    const kindEl = document.getElementById('swlUtilityKind');
+    kindEl.disabled = hideUtility;
+    const kind = hideUtility ? '' : kindEl.value;
     const now = new Date();
     const homeAt = gridToLatLon(loadHomeStation().grid), home = homeAt ? [homeAt.lat, homeAt.lon] : null;
+    // The star filters need ratings; with no Home Grid nothing is rated, so they are switched off rather than hiding everything
+    const starsEl = document.getElementById('swlFilterStars'), unratedEl = document.getElementById('swlHideUnrated');
+    starsEl.disabled = unratedEl.disabled = !home;
+    const minScore = home ? Number(starsEl.value) || 0 : 0;      // in half-stars, the same scale as the score
+    const hideUnrated = !!home && unratedEl.checked;
     const solar = swlSolar(), sites = swlData.sites || {};
     const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
     const noChance = !home ? 'Set your Home Grid Square in Configure to see how likely you are to hear each station.'
@@ -7048,6 +7200,7 @@
     const rows = [];
     for (const [b, st] of inView) {
       if (hideUtility && b.utility) continue;
+      if (kind && b.kind !== kind) continue;
       if (band !== '' && String(b.mb) !== band) continue;
       if (lang && !b.langCodes.includes(lang)) continue;
       if (target && (target === SWL_TARGET_NA ? !SWL_NORTH_AMERICA.has(b.targetCode) : b.target !== target)) continue;
@@ -7058,7 +7211,10 @@
         : st.ended ? 'Earlier today' : `Starts in ${swlSpan(st.startsIn)}`;
       // Rated for now while it is on the air, otherwise for the moment it starts
       const chance = home ? swlChance(b, home, st.on ? now.getTime() : st.ended ? dayStart + b.start * 60000 : now.getTime() + st.startsIn * 60000, solar, sites) : null;
-      rows.push({ ...b, left, status, chance: chance ? chance.score : -1, chanceInfo: chance, cls: st.on ? 'swl-on' : st.ended ? 'swl-later' : st.startsIn <= SWL_SOON_MIN ? 'swl-soon' : 'swl-later' });
+      const score = chance ? chance.score : -1;
+      if (minScore > 0 && score <= minScore) continue;
+      if (hideUnrated && score <= 0) continue;
+      rows.push({ ...b, left, status, chance: score, chanceInfo: chance, cls: st.on ? 'swl-on' : st.ended ? 'swl-later' : st.startsIn <= SWL_SOON_MIN ? 'swl-soon' : 'swl-later' });
     }
     // The Chance column's first click puts the best first (the arrow then shows "ascending": most likely on top)
     const sorted = swlSortState.col === 'chance' ? rows.sort((a, b) => (b.chance - a.chance) * (swlSortState.dir === 'asc' ? 1 : -1) || a.khz - b.khz)
@@ -7076,7 +7232,7 @@
         <td class="time" title="${esc(swlLocalTimes(b, now))}">${b.start === b.end ? 'All day' : `${swlClock(b.start)}–${swlClock(b.end)}`}</td>
         <td class="${b.cls}" title="${esc(b.status)}">${esc(b.status)}</td>
         <td>${swlStarsHtml(b.chanceInfo, noChance)}</td>
-        <td class="swl-station"><a class="park-site-link" href="${esc(safeUrl(b.link.url))}" target="_blank" rel="noopener noreferrer" title="${esc(b.station)} — ${b.link.known ? 'opens the station\'s web site' : 'searches the web for this station (Spot On has no web address for it)'}">${esc(b.station)}</a></td>
+        <td class="swl-station"><a class="park-site-link" href="${esc(safeUrl(b.link.url))}" target="_blank" rel="noopener noreferrer" title="${esc(b.station)}${b.kind ? ` (${SWL_UTILITY_KINDS[b.kind].toLowerCase()})` : ''} — ${b.link.known ? 'opens the station\'s web site' : 'searches the web for this station (Spot On has no web address for it)'}">${esc(b.station)}</a></td>
         <td title="${esc(swlPowerTip(b))}">${b.kw > 0 ? `${esc(b.kw)} kW` : '—'}</td>
         <td title="${esc(b.country)}">${esc(b.country) || '—'}</td>
         <td title="${esc(b.language)}">${esc(b.language) || '—'}</td>
@@ -7094,7 +7250,7 @@
     () => updateTabSortIndicators('swlTable', 'data-wcol', swlSortState), renderSwlTab, 'data-wcol');
   document.querySelectorAll('#swlTable th[data-wcol]').forEach(th =>
     th.addEventListener('click', () => handleSwlHeader(th.dataset.wcol)));
-  ['swlFilterWhen', 'swlFilterBand', 'swlFilterTarget', 'swlHideUtility'].forEach(id => document.getElementById(id).addEventListener('change', renderSwlTab));
+  ['swlFilterWhen', 'swlFilterBand', 'swlFilterTarget', 'swlHideUtility', 'swlUtilityKind', 'swlFilterStars', 'swlHideUnrated'].forEach(id => document.getElementById(id).addEventListener('change', renderSwlTab));
   document.getElementById('swlFilterLang').addEventListener('change', () => {
     const v = document.getElementById('swlFilterLang').value;
     if (v) localStorage.setItem(KEY_SWL_LANG, v); else localStorage.removeItem(KEY_SWL_LANG);
@@ -7105,6 +7261,9 @@
     ['swlFilterBand', 'swlFilterLang', 'swlFilterTarget', 'swlFilterText'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('swlFilterWhen').value = 'now';
     document.getElementById('swlHideUtility').checked = true;
+    document.getElementById('swlUtilityKind').value = '';
+    document.getElementById('swlFilterStars').value = '0';
+    document.getElementById('swlHideUnrated').checked = false;
     localStorage.removeItem(KEY_SWL_LANG);
     renderSwlTab();
   });
@@ -8474,6 +8633,8 @@
     }
     if (shown('fdClearConfirm'))   { hideFdClearConfirm(); return; }
     if (shown('skimmerDbOverlay')) { document.getElementById('skimmerDbOverlay').classList.add('hidden'); return; }
+    if (shown('updateCard'))       { closeUpdateCard();       return; }
+    if (shown('helpMenu'))         { closeHelpMenu();         return; }
     if (shown('schoolCard'))       { hideEl('schoolCard');    return; }
     if (shown('seEventPopup'))     { hideEl('seEventPopup');  return; }
     if (shown('netDetailPopup'))   { hideEl('netDetailPopup'); return; }

@@ -1,0 +1,111 @@
+/* Shared look of the Spot On help pages. Dark on screen like the program; plain black on white when printed. */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: #12121f; color: #E6E6E6;
+  font-family: "Segoe UI", Arial, sans-serif; font-size: 17px; line-height: 1.55;
+}
+.page { max-width: 980px; margin: 0 auto; padding: 18px 26px 60px; }
+.topnav {
+  display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: baseline;
+  border-bottom: 1px solid #2a2a4a; padding-bottom: 10px; margin-bottom: 8px; font-size: 15px;
+}
+.topnav .brand { font-weight: 700; color: #7eb8f7; font-size: 17px; margin-right: 8px; }
+a { color: #7eb8f7; cursor: pointer; }
+a:hover { color: #a9d0ff; }
+h1 { font-size: 32px; margin: 18px 0 4px; color: #ffffff; }
+h2 { font-size: 24px; margin: 38px 0 8px; color: #7eb8f7; border-bottom: 1px solid #2a2a4a; padding-bottom: 4px; }
+h3 { font-size: 19px; margin: 24px 0 6px; color: #ffd27a; }
+p, li { color: #E6E6E6; }
+.lead { font-size: 19px; color: #BFC7D5; margin-top: 0; }
+.motto { color: #ffb74d; font-weight: 700; letter-spacing: 0.5px; }
+kbd, .btn {
+  display: inline-block; background: #2a2a4a; color: #e0e0f4; border: 1px solid #4a4a7a; border-radius: 4px;
+  padding: 0 7px; font: 600 15px "Segoe UI", Arial, sans-serif; white-space: nowrap;
+}
+.btn.go { border-color: #3a7a3a; color: #80d880; }
+.btn.stop { border-color: #7a3a3a; color: #e89090; }
+figure { margin: 14px 0 20px; }
+figure img { display: block; max-width: 100%; height: auto; border: 1px solid #3a3a6a; border-radius: 6px; }
+figcaption { font-size: 15px; color: #BFC7D5; margin-top: 6px; }
+table { border-collapse: collapse; width: 100%; margin: 10px 0 16px; }
+th, td { text-align: left; vertical-align: top; padding: 6px 10px; border: 1px solid #2f2f52; }
+th { background: #1a1a2e; color: #BFC7D5; font-weight: 600; }
+.note, .warn, .tip {
+  border-left: 4px solid #7eb8f7; background: #1a1a2e; padding: 10px 14px; margin: 14px 0; border-radius: 0 6px 6px 0;
+}
+.warn { border-left-color: #ffb74d; }
+.tip { border-left-color: #22cc66; }
+.num {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 12px;
+  background: #ffb74d; color: #111; font-weight: 700; font-size: 14px; margin-right: 6px;
+}
+.dot { display: inline-block; width: 12px; height: 12px; border-radius: 6px; vertical-align: middle; margin-right: 6px; }
+.green { color: #22cc66; } .amber { color: #ffb74d; } .red { color: #ff6b6b; } .grey { color: #BFC7D5; } .blue { color: #7eb8f7; }
+.bg-green { background: #22cc66; } .bg-amber { background: #ffb74d; } .bg-red { background: #e05050; } .bg-grey { background: #8F9BB0; } .bg-yellow { background: #e0c000; }
+.toc { columns: 2; column-gap: 40px; padding-left: 22px; }
+.toc li { break-inside: avoid; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 22px 0; }
+.card { display: block; background: #1a1a2e; border: 1px solid #3a3a6a; border-radius: 8px; padding: 16px 18px; text-decoration: none; }
+.card:hover { border-color: #7eb8f7; }
+.card strong { display: block; font-size: 20px; color: #7eb8f7; margin-bottom: 4px; }
+.card span { color: #BFC7D5; font-size: 15px; }
+.steps { counter-reset: step; list-style: none; padding: 0; }
+.steps > li { counter-increment: step; position: relative; padding: 4px 0 14px 54px; }
+.steps > li::before {
+  content: counter(step); position: absolute; left: 0; top: 2px; width: 38px; height: 38px; border-radius: 19px;
+  background: #7eb8f7; color: #0d0d1a; font-weight: 700; font-size: 20px; display: flex; align-items: center; justify-content: center;
+}
+.steps > li > strong:first-child { font-size: 19px; }
+.printbtn { margin-left: auto; }
+button.print {
+  background: #2a2a4a; color: #e0e0f4; border: 1px solid #4a4a7a; border-radius: 4px; padding: 4px 12px;
+  font: 15px "Segoe UI", Arial, sans-serif; cursor: pointer;
+}
+button.print:hover { background: #3a3a6a; }
+.foot { margin-top: 44px; border-top: 1px solid #2a2a4a; padding-top: 10px; font-size: 14px; color: #BFC7D5; }
+
+/* Quick reference sheet: compact, in columns */
+.sheet { max-width: 1180px; }
+.sheet h1 { font-size: 26px; margin-top: 10px; }
+.sheet .grid { column-width: 330px; column-gap: 22px; }
+.sheet section { break-inside: avoid; margin-bottom: 14px; }
+.sheet td:first-child { width: 36%; }
+.sheet h2 { font-size: 17px; margin: 6px 0 4px; }
+.sheet table { margin: 0; font-size: 14px; }
+.sheet th, .sheet td { padding: 3px 7px; }
+.sheet td:first-child { font-weight: 600; }
+.sheet p { font-size: 14px; margin: 4px 0; }
+
+@media print {
+  body { background: #fff; color: #000; font-size: 11.5pt; }
+  .page { max-width: none; padding: 0; }
+  .topnav, button.print, .noprint { display: none !important; }
+  h1, h2, h3, p, li, td, figcaption, .lead, .card span, .foot { color: #000 !important; }
+  h2 { border-bottom-color: #888; break-after: avoid; }
+  h3 { break-after: avoid; }
+  a { color: #000; text-decoration: none; }
+  th { background: #e8e8e8 !important; color: #000 !important; }
+  th, td { border-color: #999; }
+  .note, .warn, .tip { background: #f3f3f3 !important; border-left-color: #666; }
+  kbd, .btn { background: #eee !important; color: #000 !important; border-color: #777 !important; }
+  .green, .amber, .red, .grey, .blue, .motto { color: #000 !important; }
+  figure { break-inside: avoid; }
+  figure img { border-color: #777; max-height: 4.6in; width: auto; }
+  .dot, .num, .steps > li::before { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .brief figure img { max-height: 3.1in; }
+  .brief .steps > li { padding-bottom: 6pt; }
+  .sheet { font-size: 8pt; }
+  .sheet h1 { font-size: 14pt; margin: 0 0 1pt; }
+  .sheet h2 { font-size: 9.5pt; margin: 2pt 0 1pt; padding-bottom: 1pt; }
+  .sheet table, .sheet p { font-size: 8pt; line-height: 1.25; }
+  .sheet th, .sheet td { padding: 1pt 3pt; }
+  .sheet td:first-child { width: 31%; }
+  .sheet p { margin: 2pt 0; }
+  .sheet .grid { column-width: auto; column-count: 4; column-gap: 10pt; }
+  .sheet section { margin-bottom: 3pt; }
+  .sheet .foot { display: none; }
+}
+@page { margin: 0.6in; }
+@page sheet { size: letter landscape; margin: 0.35in; }
+.sheet-body { page: sheet; }

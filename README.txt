@@ -20,6 +20,9 @@ things are sent out so that Spot On can work:
    are sent to PSK Reporter, so the band strip can show what
    is being heard near you right now. Your callsign is not
    sent there.
+ * When you choose "Check for updates" in the Help menu, Spot On
+   asks its download page (on github.com) for the newest
+   version number. Nothing about you is sent.
  * The tabs load their lists (spots, special events, nets, news,
    contests, band conditions, DMR activity, the SKCC member
    list, the shortwave schedule) from the websites
@@ -45,6 +48,10 @@ Everything is already in place. You do not need the steps below.
    desktop, or find "Spot On" in the Start menu.
  * To change your callsign, QRZ login or logbook, press
    Configure at the top left of Spot On.
+ * For a Quick Start, the full User Manual and a one-page
+   Quick Reference Sheet to print, press Help at the top
+   of Spot On. The Help menu also shows which version you
+   are running and can check for a newer one.
  * To remove Spot On, open the Start menu, find "Spot On" and
    choose "Uninstall Spot On". It asks whether to keep your
    settings.

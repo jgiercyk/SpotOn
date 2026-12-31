@@ -25,6 +25,34 @@ const PORT = Number(process.env.SPOTON_PORT) || DEFAULT_PORT;
 const HOST = process.env.SPOTON_HOST || '127.0.0.1';
 const APP_ID = 'spot-on';                      // GET /api/ping answers { app: APP_ID, pid }
 
+// Version and updates (Help menu). The newest published version is asked for only when the user
+// presses "Check for updates" - never by itself.
+const UPDATE_RELEASE_API_URL  = 'https://api.github.com/repos/jgiercyk/SpotOn/releases/latest';
+const UPDATE_DOWNLOAD_PREFIX  = 'https://github.com/jgiercyk/SpotOn/releases/';   // the only addresses passed on to the browser
+const UPDATE_INSTALLER_RE     = /^SpotOn-Setup-\d+(\.\d+)*\.exe$/;
+const UPDATE_CACHE_MS         = 10 * 60 * 1000;   // a good answer is reused this long (the site allows 60 requests an hour)
+const UPDATE_NOTES_MAX_CHARS  = 2000;
+const VERSION_RE              = /^v?(\d+)\.(\d+)\.(\d+)$/;
+const APP_VERSION = readAppVersion();
+function readAppVersion() {
+  try {
+    const v = String(JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || '');
+    if (VERSION_RE.test(v)) return v;
+    console.error(`[version] package.json has no readable version ("${v}")`);
+  } catch (e) {
+    // Not fatal: Spot On runs without knowing its version; Help then says the version is not known
+    console.error(`[version] package.json could not be read: ${e.message}`);
+  }
+  return '';
+}
+// -1, 0 or 1 as version a is older than, the same as or newer than b; null when either cannot be read
+function compareVersions(a, b) {
+  const pa = VERSION_RE.exec(String(a || '')), pb = VERSION_RE.exec(String(b || ''));
+  if (!pa || !pb) return null;
+  for (let i = 1; i <= 3; i++) { const d = Number(pa[i]) - Number(pb[i]); if (d) return d > 0 ? 1 : -1; }
+  return 0;
+}
+
 // Saved settings. The browser's settings (sources, tab order, clock, worked lights, favorites)
 // are kept in settings.json so they survive a cleared or different browser; the browser's own
 // storage is only a working copy. default-settings.json (optional, shipped by the installer)
@@ -2790,6 +2818,41 @@ app.post('/api/settings', (req, res) => {
 // (and then only that process, by its pid) — never another program that happens to hold the port.
 app.get('/api/ping', (_req, res) => {
   res.json({ app: APP_ID, pid: process.pid });
+});
+
+app.get('/api/version', (_req, res) => {
+  res.json({ version: APP_VERSION });
+});
+
+// The newest published version, from the releases list of Spot On's own project page.
+// Answers { current, latest, newer, downloadUrl, pageUrl, notes }.
+function parseLatestRelease(data) {
+  const latest = String((data && data.tag_name) || '').replace(/^v/, '');
+  if (!VERSION_RE.test(latest)) throw new Error('The update site sent something that is not the expected data');
+  const ours = url => (typeof url === 'string' && url.startsWith(UPDATE_DOWNLOAD_PREFIX)) ? url : '';
+  const asset = (Array.isArray(data.assets) ? data.assets : []).find(a => a && UPDATE_INSTALLER_RE.test(String(a.name || '')) && ours(a.browser_download_url));
+  return {
+    latest,
+    downloadUrl: asset ? asset.browser_download_url : '',
+    fileName:    asset ? asset.name : '',
+    pageUrl:     ours(data.html_url),
+    notes:       String(data.body || '').slice(0, UPDATE_NOTES_MAX_CHARS),
+  };
+}
+let updateCache = null;             // { at, release }
+app.get('/api/update-check', async (_req, res) => {
+  try {
+    if (!updateCache || Date.now() - updateCache.at > UPDATE_CACHE_MS) {
+      const text = await httpGet(UPDATE_RELEASE_API_URL, { Accept: 'application/vnd.github+json' });
+      updateCache = { at: Date.now(), release: parseLatestRelease(parseFeedJson(text)) };
+      httpLog('Updates', `Newest published version is ${updateCache.release.latest}; this is ${APP_VERSION || 'not known'}`);
+    }
+    const order = compareVersions(updateCache.release.latest, APP_VERSION);
+    res.json({ current: APP_VERSION, ...updateCache.release, newer: order === null ? null : order > 0 });
+  } catch (e) {
+    httpLog('Updates', `Check failed: ${e.message}`);
+    res.status(502).json({ error: `Spot On could not check for a newer version. ${e.message}.` });
+  }
 });
 
 app.get('/api/qrz/status', (_req, res) => {
